@@ -34,6 +34,7 @@ fn sample_and_crlf_reopen_byte_for_byte() {
                     depth,
                     marker,
                     label_span,
+                    ..
                 } => {
                     assert_eq!(&input[marker.clone()], if *done { "x" } else { " " });
                     assert_eq!(&input[label_span.clone()], label);

@@ -1,3 +1,6 @@
+mod edit;
+pub use edit::{apply_edit, Edit, EditError};
+
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::ops::Range;
@@ -32,6 +35,8 @@ pub enum Row {
         done: bool,
         depth: usize,
         label: String,
+        #[serde(skip)]
+        line: Range<usize>,
         #[serde(skip)]
         marker: Range<usize>,
         #[serde(skip)]
@@ -170,6 +175,7 @@ pub fn parse(source: Vec<u8>, fallback_title: &str) -> Result<Document, ParseErr
                     done: *mark != b' ',
                     depth,
                     label: label.to_owned(),
+                    line: start..offset,
                     marker: base + 3..base + 4,
                     label_span: base + 6..base + 6 + label.len(),
                 });
