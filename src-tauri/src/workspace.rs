@@ -1,4 +1,4 @@
-use crate::save::{self, Failure, Loaded, Toggle};
+use crate::save::{self, Failure, Loaded, Operation};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -186,12 +186,22 @@ impl Workspaces {
         Ok(document)
     }
 
-    pub fn save_toggles(
+    pub fn create(
+        &self,
+        handle: &str,
+        parent: &str,
+        name: &str,
+        folder: bool,
+    ) -> Result<String, String> {
+        crate::create::create(&self.require(handle)?.root, parent, name, folder)
+    }
+
+    pub fn save_edits(
         &mut self,
         handle: &str,
         path: &str,
         revision: &str,
-        toggles: &[Toggle],
+        operations: &[Operation],
         as_copy: bool,
     ) -> Result<(String, zendu2::Document), Failure> {
         let active = self.require(handle).map_err(Failure::Io)?;
@@ -200,7 +210,7 @@ impl Workspaces {
             .as_ref()
             .filter(|file| file.path == path)
             .ok_or(Failure::Stale)?;
-        let draft = loaded.replay(revision, toggles)?;
+        let draft = loaded.replay(revision, operations)?;
         if as_copy {
             let copy = save::copy(&active.root, path, &draft.source)?;
             return Ok((copy, draft));

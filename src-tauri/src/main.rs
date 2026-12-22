@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browse;
+mod create;
 mod save;
 mod workspace;
 
@@ -68,13 +69,39 @@ async fn apply_edit(
     handle: String,
     path: String,
     revision: String,
-    toggles: Vec<save::Toggle>,
+    operations: Vec<save::Operation>,
     as_copy: bool,
 ) -> Result<(String, zendu2::Document), save::Failure> {
     state
         .lock()
         .map_err(|_| save::Failure::Io("Workspace unavailable".into()))?
-        .save_toggles(&handle, &path, &revision, &toggles, as_copy)
+        .save_edits(&handle, &path, &revision, &operations, as_copy)
+}
+
+#[tauri::command]
+async fn create_folder(
+    state: State<'_, Session>,
+    handle: String,
+    parent: String,
+    name: String,
+) -> Result<String, String> {
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .create(&handle, &parent, &name, true)
+}
+
+#[tauri::command]
+async fn create_checklist(
+    state: State<'_, Session>,
+    handle: String,
+    parent: String,
+    name: String,
+) -> Result<String, String> {
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .create(&handle, &parent, &name, false)
 }
 
 fn main() {
@@ -89,7 +116,9 @@ fn main() {
             choose_workspace,
             list_tree,
             open_checklist,
-            apply_edit
+            apply_edit,
+            create_folder,
+            create_checklist
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Zendu2");

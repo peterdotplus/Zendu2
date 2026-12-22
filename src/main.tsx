@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChecklistView, FolderTree } from './Browser';
+import { CreationControls } from './Creation';
 import { useView } from './workspace';
 import './style.css';
 
@@ -49,11 +50,7 @@ function App() {
     <div className="flex h-screen">
       <aside className="flex w-44 shrink-0 flex-col overflow-y-auto border-r border-zinc-200 bg-zinc-50 p-3 sm:w-56 dark:border-zinc-800 dark:bg-zinc-900">
         <h2 className="px-3 py-4 text-lg font-semibold">Zendu2</h2>
-        <p className="px-3 py-2 text-sm font-medium wrap-anywhere" title={workspace?.path}>
-          {workspace?.name ?? 'No folder open'}
-        </p>
-        <button disabled>New folder</button>
-        <button disabled>New checklist</button>
+        <CreationControls key={workspace?.handle} />
         {workspace && !error && (
           <nav aria-label="Checklists" className="my-3 border-t border-zinc-200 pt-2 dark:border-zinc-700">
             <button className="mb-2 w-full text-teal-700 dark:text-teal-300" disabled={navigationLocked} onClick={() => run('refresh')}>Refresh</button>
@@ -69,7 +66,7 @@ function App() {
         {selected && !error ? (
           <div className="mx-auto max-w-2xl space-y-3 wrap-anywhere">
             <p className="text-sm text-teal-700 dark:text-teal-300">{selected.slice(0, -3).split('/').join(' / ')}</p>
-            {fileError ? <p role="alert">{fileError}</p> : checklist ? <ChecklistView checklist={checklist} /> : <p role="status">Loading checklist…</p>}
+            {fileError ? <p role="alert">{fileError}</p> : checklist ? <ChecklistView key={selected} checklist={checklist} /> : <p role="status">Loading checklist…</p>}
           </div>
         ) : (
         <div className="mx-auto flex min-h-full max-w-md flex-col items-start justify-center gap-4 wrap-anywhere">
@@ -86,7 +83,7 @@ function App() {
             <>
               <h1 className="text-2xl font-semibold">{workspace.name}</h1>
               <p className="text-sm opacity-75">{workspace.path}</p>
-              <p>{busy ? 'Loading…' : tree.length ? 'Select a checklist in the sidebar.' : 'No checklists found. Add a Markdown file in Explorer and click Refresh.'}</p>
+              <p>{busy ? 'Loading…' : tree.length ? 'Select a checklist in the sidebar.' : 'No checklists yet. Choose New checklist to get started.'}</p>
             </>
           ) : (
             <>

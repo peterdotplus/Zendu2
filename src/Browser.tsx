@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { AddInput } from './Creation';
 import { useView, type Checklist, type Entry } from './workspace';
 
 export function FolderTree({ entries }: { entries: Entry[] }) {
-  const { expanded, selected, toggle, busy, pending, run } = useView();
+  const { expanded, directory, selected, toggle, busy, pending, run } = useView();
   return (
     <ul className="space-y-1">
       {entries.map(({ name, path, children }) => {
@@ -12,7 +13,7 @@ export function FolderTree({ entries }: { entries: Entry[] }) {
             <button
               className="flex w-full items-start gap-2 wrap-anywhere aria-current:bg-teal-100 aria-current:text-teal-950 dark:aria-current:bg-teal-900 dark:aria-current:text-teal-50"
               aria-expanded={children ? open : undefined}
-              aria-current={selected === path ? 'page' : undefined}
+              aria-current={selected === path ? 'page' : directory === path ? 'location' : undefined}
               disabled={busy || (!children && pending.length > 0)}
               onClick={() => children ? toggle(path) : run('open', path)}
             >
@@ -59,9 +60,23 @@ function Recovery() {
 }
 
 export function ChecklistView({ checklist }: { checklist: Checklist }) {
-  const { pending, check, saving, saved, failure, busy } = useView();
-  const draft = new Map(pending.map(task => [task.id, !task.done]));
-  const tasks = checklist.sections.flatMap(section => section.rows).filter(row => row.kind === 'task');
+  const { pending, enqueue, saving, saved, failure, busy } = useView();
+  const [addingSection, setAddingSection] = useState(false);
+  const [focusSection, setFocusSection] = useState<number>();
+  const draft = new Map(pending.filter(edit => edit.kind === 'task').map(task => [task.id, !task.done]));
+  const addingTasks = pending.some(edit => edit.kind === 'add_task');
+  // Slot zero always exists so adding the first ungrouped task keeps the input mounted.
+  const sections = checklist.sections.map(({ title, rows }) => ({ title, rows: [...rows] }));
+  if (sections[0]?.title !== null) sections.unshift({ title: null, rows: [] });
+  pending.forEach((edit, index) => {
+    if (edit.kind === 'add_section') sections.push({ title: edit.title, rows: [] });
+    if (edit.kind === 'add_task') {
+      const rows = sections[edit.section === null ? 0 : edit.section + 1].rows;
+      const last = rows.map(row => row.kind).lastIndexOf('task');
+      rows.splice(last + 1, 0, { kind: 'task', label: edit.label, depth: 0, done: false, id: `pending:new-${index}` });
+    }
+  });
+  const tasks = sections.flatMap(section => section.rows).filter(row => row.kind === 'task');
   const completed = tasks.filter(task => draft.get(task.id) ?? task.done).length;
   return (
     <article className="space-y-7">
@@ -69,25 +84,32 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
         <h1 className="text-3xl font-semibold">{checklist.title}</h1>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span role="status">{completed} of {tasks.length} completed{saving ? ' · Saving…' : failure ? ' · Not saved' : saved ? ' · Saved locally' : ''}</span>
-          <button className="border" disabled>Add section</button>
+          <button className="border" disabled={busy || !!failure} onClick={() => setAddingSection(!addingSection)}>Add section</button>
         </div>
       </header>
       <Recovery />
-      {!checklist.sections.length && <p>This checklist is empty.</p>}
-      {checklist.sections.map(section => (
-        <section key={section.span.start}>
+      {addingSection && <AddInput label="Section name" sectionName focus cancel={() => setAddingSection(false)} submit={title => {
+        setFocusSection(sections.length);
+        setAddingSection(false);
+        enqueue({ kind: 'add_section', title });
+      }} />}
+      {!tasks.length && sections.length === 1 && !sections[0].rows.length && <p>This checklist is empty.</p>}
+      {sections.map((section, index) => (
+        <section key={index}>
           {section.title && <h2 className="mb-1 text-lg font-semibold">{section.title}</h2>}
           {section.rows.map(row => {
             if (row.kind === 'note') return <p key={row.id} className="my-3 border-l-2 border-teal-600 pl-3 text-sm whitespace-pre-wrap">{row.text}</p>;
             const done = draft.get(row.id) ?? row.done;
             return (
               <div key={row.id.split(':')[1]} className="flex items-start gap-3 py-2" style={{ paddingLeft: `min(${row.depth * 1.5}rem, 50%)` }}>
-                <input type="checkbox" aria-label={row.label} disabled={busy || !!failure} checked={done}
-                  onChange={() => check({ ...row, done })} className="mt-1 size-4 shrink-0 cursor-pointer accent-teal-700" />
+                <input type="checkbox" aria-label={row.label} disabled={busy || !!failure || addingTasks} checked={done}
+                  onChange={() => enqueue({ ...row, done })} className="mt-1 size-4 shrink-0 cursor-pointer accent-teal-700" />
                 <span className={done ? 'text-zinc-500 line-through dark:text-zinc-400' : ''}>{row.label}</span>
               </div>
             );
           })}
+          <AddInput key="input" label={section.title ? `Add task to ${section.title}` : 'Add ungrouped task'}
+            focus={focusSection === index} submit={label => enqueue({ kind: 'add_task', section: index ? index - 1 : null, label })} />
         </section>
       ))}
     </article>

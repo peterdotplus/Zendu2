@@ -36,6 +36,19 @@ pub struct Toggle {
     done: bool,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Operation {
+    Task(Toggle),
+    AddSection {
+        title: String,
+    },
+    AddTask {
+        section: Option<usize>,
+        label: String,
+    },
+}
+
 pub struct Loaded {
     pub path: String,
     pub source: Vec<u8>,
@@ -51,8 +64,8 @@ impl Loaded {
         }
     }
 
-    pub fn replay(&self, revision: &str, toggles: &[Toggle]) -> Result<Document, Failure> {
-        if self.revision != revision || toggles.is_empty() {
+    pub fn replay(&self, revision: &str, operations: &[Operation]) -> Result<Document, Failure> {
+        if self.revision != revision || operations.is_empty() {
             return Err(Failure::Stale);
         }
         let title = Path::new(&self.path)
@@ -60,37 +73,61 @@ impl Loaded {
             .and_then(|s| s.to_str())
             .ok_or(Failure::Stale)?;
         let mut doc = zendu2::parse(self.source.clone(), title).map_err(|_| Failure::Stale)?;
-        for toggle in toggles {
-            // A checkbox patch never shifts a byte. Only rebase the revision, never match by label.
-            let (base, offset) = toggle.id.split_once(':').ok_or(Failure::Stale)?;
-            if base != revision {
-                return Err(Failure::Stale);
-            }
-            let target = format!("{}:{offset}", doc.revision);
-            let mut matches = doc.sections.iter().flat_map(|s| &s.rows).filter(|row| {
-                matches!(row,
+        let mut shifted = false;
+        for operation in operations {
+            let target;
+            let edit = match operation {
+                Operation::AddSection { title } => Edit::AddSection { title },
+                Operation::AddTask { section, label } => {
+                    // Named sections are append-only. Their byte offsets shift when earlier tasks are added.
+                    let section_start = section
+                        .map(|index| {
+                            doc.sections
+                                .iter()
+                                .filter(|s| s.heading.is_some())
+                                .nth(index)
+                                .map(|s| s.span.start)
+                                .ok_or(Failure::Stale)
+                        })
+                        .transpose()?;
+                    shifted = true;
+                    Edit::AddTask {
+                        section_start,
+                        label,
+                    }
+                }
+                Operation::Task(toggle) => {
+                    if shifted {
+                        return Err(Failure::Stale);
+                    }
+                    // A checkbox patch never shifts a byte. Only rebase the revision, never match by label.
+                    let (base, offset) = toggle.id.split_once(':').ok_or(Failure::Stale)?;
+                    if base != revision {
+                        return Err(Failure::Stale);
+                    }
+                    target = format!("{}:{offset}", doc.revision);
+                    let mut matches = doc.sections.iter().flat_map(|s| &s.rows).filter(|row| {
+                        matches!(row,
                 Row::Task { id, .. } if id == &target)
-            });
-            let Some(Row::Task {
-                label, depth, done, ..
-            }) = matches.next()
-            else {
-                return Err(Failure::Stale);
+                    });
+                    let Some(Row::Task {
+                        label, depth, done, ..
+                    }) = matches.next()
+                    else {
+                        return Err(Failure::Stale);
+                    };
+                    if matches.next().is_some()
+                        || label != &toggle.label
+                        || *depth != toggle.depth
+                        || *done != toggle.done
+                    {
+                        return Err(Failure::Stale);
+                    }
+                    Edit::Toggle { id: &target }
+                }
             };
-            if matches.next().is_some()
-                || label != &toggle.label
-                || *depth != toggle.depth
-                || *done != toggle.done
-            {
-                return Err(Failure::Stale);
-            }
-            doc = apply_edit(
-                &doc.source,
-                title,
-                &doc.revision,
-                Edit::Toggle { id: &target },
-            )
-            .map_err(|_| Failure::Stale)?;
+            doc =
+                apply_edit(&doc.source, title, &doc.revision, edit).map_err(|_| Failure::Stale)?;
         }
         Ok(doc)
     }
@@ -215,7 +252,9 @@ mod tests {
     #[test]
     fn failed_replacement_keeps_original_and_cleans_temp() {
         let (dir, loaded, toggle) = fixture();
-        let draft = loaded.replay(&loaded.revision, &[toggle]).unwrap();
+        let draft = loaded
+            .replay(&loaded.revision, &[Operation::Task(toggle)])
+            .unwrap();
         let result = replace_with(dir.path(), &loaded, &draft.source, |_, _| {
             Err(io::Error::other("injected failure"))
         });
@@ -235,7 +274,9 @@ mod tests {
     #[test]
     fn conflict_and_missing_source_never_overwrite_or_recreate() {
         let (dir, loaded, toggle) = fixture();
-        let draft = loaded.replay(&loaded.revision, &[toggle]).unwrap();
+        let draft = loaded
+            .replay(&loaded.revision, &[Operation::Task(toggle)])
+            .unwrap();
         let path = dir.path().join(&loaded.path);
         fs::write(&path, "external").unwrap();
         assert!(matches!(
@@ -262,22 +303,57 @@ mod tests {
     }
 
     #[test]
+    fn queued_additions_keep_notes_and_later_sections_in_place() {
+        let input =
+            "# List\r\n## Today\r\n- [ ] Parent\r\n  - [x] Child\r\nNote\r\n## Today\r\nLater";
+        let doc = zendu2::parse(input.as_bytes().to_vec(), "List").unwrap();
+        let loaded = Loaded::new("List.md", &doc);
+        let add = |section, text: &str| Operation::AddTask {
+            section,
+            label: text.into(),
+        };
+        let operations = [
+            add(None, "First"),
+            add(Some(0), "A"),
+            add(Some(0), "B"),
+            add(Some(1), "C"),
+            Operation::AddSection {
+                title: "Tomorrow".into(),
+            },
+        ];
+        let draft = loaded.replay(&doc.revision, &operations).unwrap();
+        assert_eq!(draft.source, b"# List\r\n- [ ] First\r\n## Today\r\n- [ ] Parent\r\n  - [x] Child\r\n- [ ] A\r\n- [ ] B\r\nNote\r\n## Today\r\n- [ ] C\r\nLater\r\n## Tomorrow");
+        assert!(loaded
+            .replay(&doc.revision, &[add(Some(2), "Unknown")])
+            .is_err());
+    }
+
+    #[test]
     fn queued_toggles_require_exact_revision_position_and_state() {
         let (_, loaded, toggle) = fixture();
         assert!(matches!(
-            loaded.replay("old", std::slice::from_ref(&toggle)),
+            loaded.replay("old", &[Operation::Task(toggle.clone())]),
             Err(Failure::Stale)
         ));
         let revision = &loaded.revision;
         let mut second = toggle.clone();
         assert!(matches!(
-            loaded.replay(revision, &[toggle.clone(), second.clone()]),
+            loaded.replay(
+                revision,
+                &[
+                    Operation::Task(toggle.clone()),
+                    Operation::Task(second.clone())
+                ]
+            ),
             Err(Failure::Stale)
         ));
         second.done = true;
         assert_eq!(
             loaded
-                .replay(revision, &[toggle.clone(), second])
+                .replay(
+                    revision,
+                    &[Operation::Task(toggle.clone()), Operation::Task(second)]
+                )
                 .unwrap()
                 .source,
             loaded.source
@@ -285,7 +361,7 @@ mod tests {
         let mut ambiguous = toggle;
         ambiguous.id = format!("{revision}:1");
         assert!(matches!(
-            loaded.replay(revision, &[ambiguous]),
+            loaded.replay(revision, &[Operation::Task(ambiguous)]),
             Err(Failure::Stale)
         ));
     }

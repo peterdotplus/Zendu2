@@ -16,6 +16,10 @@ button {
   @apply rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50;
 }
 
+input:not([type='checkbox']) {
+  @apply min-w-0 rounded-md border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900;
+}
+
 button:enabled {
   cursor: pointer;
 }

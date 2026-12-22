@@ -13,14 +13,18 @@ export type Checklist = {
   sections: { title: string | null; span: { start: number }; rows: Row[] }[];
 };
 
+type Operation = Task | { kind: 'add_section'; title: string } | { kind: 'add_task'; section: number | null; label: string };
+export type Creation = 'folder' | 'checklist';
 type Action = 'restore_workspace' | 'choose_workspace' | 'check_workspace' | 'refresh' | 'open';
 type Failure = { kind: 'conflict' | 'stale' | 'io'; message?: string };
 type View = {
-  pending: Task[];
+  pending: Operation[];
+  directory: string;
+  createItem: (kind: Creation, name: string) => Promise<void>;
   saving: boolean;
   saved: boolean;
   failure: Failure | null;
-  check: (task: Task) => void;
+  enqueue: (edit: Operation) => void;
   save: (asCopy?: boolean) => Promise<void>;
   discard: () => void;
   workspace: Workspace | null;
@@ -39,7 +43,7 @@ function contains(entries: Entry[], path: string): boolean {
   return entries.some(entry => entry.children ? contains(entry.children, path) : entry.path === path);
 }
 
-const empty = { tree: [], expanded: new Set<string>(), selected: null, checklist: null, fileError: null };
+const empty = { directory: '', tree: [], expanded: new Set<string>(), selected: null, checklist: null, fileError: null };
 
 export const useView = create<View>((set, get) => ({
   ...empty,
@@ -47,10 +51,32 @@ export const useView = create<View>((set, get) => ({
   saving: false,
   saved: false,
   failure: null,
-  check(task) {
+  async createItem(kind, name) {
+    const { workspace, directory, busy, pending, saving } = get();
+    if (!workspace || busy || saving || pending.length) throw new Error('Wait for the current operation to finish.');
+    set({ busy: true });
+    try {
+      const handle = workspace.handle;
+      const path = await invoke<string>(`create_${kind}`, { handle, parent: directory, name });
+      const tree = await invoke<Entry[]>('list_tree', { handle });
+      const expanded = new Set(get().expanded);
+      if (directory) expanded.add(directory);
+      if (kind === 'folder') {
+        expanded.add(path);
+        set({ tree, directory: path, expanded });
+        return;
+      }
+      set({ tree, expanded });
+      set({ busy: false });
+      await get().run('open', path);
+    } finally {
+      set({ busy: false });
+    }
+  },
+  enqueue(edit) {
     const { busy, pending, failure, saving } = get();
     if (busy || failure) return;
-    set({ pending: [...pending, task], saved: false });
+    set({ pending: [...pending, edit], saved: false });
     if (!saving) void get().save();
   },
   async save(asCopy = false) {
@@ -60,19 +86,21 @@ export const useView = create<View>((set, get) => ({
       while (get().pending.length) {
         const { workspace, selected, checklist, pending } = get();
         if (!workspace || !selected || !checklist) throw { kind: 'stale' };
-        const toggles = asCopy ? pending : pending.slice(0, 1);
+        const operations = asCopy ? pending : pending.slice(0, 1);
         const [path, confirmed] = await invoke<[string, Checklist]>('apply_edit', {
-          handle: workspace.handle, path: selected, revision: checklist.revision, toggles, asCopy,
+          handle: workspace.handle, path: selected, revision: checklist.revision, operations, asCopy,
         });
         if (asCopy) {
           set({ selected: path, pending: [], checklist: null, saving: false, failure: null });
           await get().run('refresh');
           return;
         }
-        // Only marker bytes change. Keep queued positions and expected states, not old revisions.
-        const remaining = get().pending.slice(1).map(task => ({
-          ...task, id: task.id.replace(`${checklist.revision}:`, `${confirmed.revision}:`),
-        }));
+        // Checkbox positions are stable only across other checkbox edits.
+        const remaining = get().pending.slice(1).map(edit =>
+          edit.kind === 'task' && operations[0].kind === 'task'
+            ? { ...edit, id: edit.id.replace(`${checklist.revision}:`, `${confirmed.revision}:`) }
+            : edit,
+        );
         set({ checklist: confirmed, pending: remaining, saved: !remaining.length });
       }
     } catch (reason) {
@@ -93,8 +121,8 @@ export const useView = create<View>((set, get) => ({
   toggle(path) {
     const expanded = new Set(get().expanded);
     if (expanded.has(path)) expanded.delete(path);
-    else expanded.add(path);
-    set({ expanded });
+    else if (path) expanded.add(path);
+    set({ expanded, directory: path });
   },
   async run(action, path) {
     if (get().busy || get().pending.length || get().saving) return;
@@ -126,7 +154,8 @@ export const useView = create<View>((set, get) => ({
       if (action !== 'refresh') {
         for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) expanded.add(path.slice(0, i));
       }
-      set({ selected: path, expanded, checklist: null, fileError: null, saved: false });
+      const directory = path.split('/').slice(0, -1).join('/');
+      set({ selected: path, expanded, directory, checklist: null, fileError: null, saved: false });
       try {
         const checklist = await invoke<Checklist>('open_checklist', { handle, path });
         set({ checklist });
