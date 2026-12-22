@@ -13,7 +13,10 @@ export type Checklist = {
   sections: { title: string | null; span: { start: number }; rows: Row[] }[];
 };
 
-type Operation = Task | { kind: 'add_section'; title: string } | { kind: 'add_task'; section: number | null; label: string };
+export type RowEdit =
+  | { kind: 'rename' | 'add_subtask'; id: string; label: string }
+  | { kind: 'delete_subtree'; id: string; descendants: number };
+type Operation = Task | RowEdit | { kind: 'add_section'; title: string } | { kind: 'add_task'; section: number | null; label: string };
 export type Creation = 'folder' | 'checklist';
 type Action = 'restore_workspace' | 'choose_workspace' | 'check_workspace' | 'refresh' | 'open';
 type Failure = { kind: 'conflict' | 'stale' | 'io'; message?: string };

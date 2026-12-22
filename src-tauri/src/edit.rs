@@ -111,12 +111,12 @@ fn subtree(section: &Section, index: usize, depth: usize) -> Vec<Range<usize>> {
     lines
 }
 
-fn delete_subtree(
-    bytes: &mut Vec<u8>,
+fn deletion_lines(
+    bytes: &[u8],
     section: &Section,
     index: usize,
     depth: usize,
-) -> Result<usize, EditError> {
+) -> Result<Vec<Range<usize>>, EditError> {
     let lines = subtree(section, index, depth);
     let end = lines.last().unwrap().end;
     // A note may interrupt a subtree and make later indented tasks unparseable.
@@ -133,6 +133,31 @@ fn delete_subtree(
     {
         return Err(EditError::Ambiguous);
     }
+    Ok(lines)
+}
+
+pub fn deletion_count(doc: &Document, id: &str) -> Result<usize, EditError> {
+    for section in &doc.sections {
+        for (index, row) in section.rows.iter().enumerate() {
+            if let Row::Task { id: key, depth, .. } = row {
+                if key == id {
+                    return deletion_lines(&doc.source, section, index, *depth)
+                        .map(|lines| lines.len() - 1);
+                }
+            }
+        }
+    }
+    Err(EditError::InvalidTarget)
+}
+
+fn delete_subtree(
+    bytes: &mut Vec<u8>,
+    section: &Section,
+    index: usize,
+    depth: usize,
+) -> Result<usize, EditError> {
+    let lines = deletion_lines(bytes, section, index, depth)?;
+    let end = lines.last().unwrap().end;
     let unterminated = end == bytes.len() && !bytes.ends_with(b"\n");
     let count = lines.len();
     // Drain only task lines, leaving blank lines and unrelated text intact.

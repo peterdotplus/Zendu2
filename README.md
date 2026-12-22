@@ -10,6 +10,8 @@ Click the workspace name to target the root, or select a folder in the sidebar. 
 
 Use **Add section** to append a heading. Enter a task in the first input for ungrouped tasks or beneath a section for grouped tasks. Press Enter to save and keep typing, or Escape to cancel the current input.
 
+Click a task label or press F2 on its checkbox to rename it. Enter or leaving the field saves valid text; Escape cancels. Use the row’s **…** actions to add a subtask or confirm deletion of the task and all its descendants. When notes interrupt a subtree, deletion is disabled. Choose **Open in Notepad** to review the file externally, then use **Refresh**.
+
 ## Windows prerequisites
 
 - Node.js 22.12+ (22 LTS or newer LTS) with npm

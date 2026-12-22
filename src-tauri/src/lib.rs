@@ -1,5 +1,5 @@
 mod edit;
-pub use edit::{apply_edit, Edit, EditError};
+pub use edit::{apply_edit, deletion_count, Edit, EditError};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};

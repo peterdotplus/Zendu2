@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { TaskRow } from './TaskRow';
 import { AddInput } from './Creation';
 import { useView, type Checklist, type Entry } from './workspace';
 
@@ -64,12 +65,40 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
   const [addingSection, setAddingSection] = useState(false);
   const [focusSection, setFocusSection] = useState<number>();
   const draft = new Map(pending.filter(edit => edit.kind === 'task').map(task => [task.id, !task.done]));
-  const addingTasks = pending.some(edit => edit.kind === 'add_task');
+  const shifting = pending.some(edit => edit.kind !== 'task' && edit.kind !== 'add_section');
+  const article = useRef<HTMLElement>(null);
+  const focusAfterSave = useRef<{ section: number; task: number } | null>(null);
+  useLayoutEffect(() => {
+    const target = focusAfterSave.current;
+    if (!target || saving || pending.length) return;
+    focusAfterSave.current = null;
+    const section = article.current?.querySelectorAll('section')[target.section];
+    const tasks = section?.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+    (tasks?.[target.task] ?? tasks?.[target.task - 1] ?? section?.querySelector<HTMLInputElement>('input:not([type=checkbox])'))?.focus();
+  }, [saving, pending]);
   // Slot zero always exists so adding the first ungrouped task keeps the input mounted.
   const sections = checklist.sections.map(({ title, rows }) => ({ title, rows: [...rows] }));
   if (sections[0]?.title !== null) sections.unshift({ title: null, rows: [] });
   pending.forEach((edit, index) => {
     if (edit.kind === 'add_section') sections.push({ title: edit.title, rows: [] });
+    if (edit.kind === 'rename' || edit.kind === 'delete_subtree' || edit.kind === 'add_subtask') {
+      for (const { rows } of sections) {
+        const at = rows.findIndex(row => row.id === edit.id);
+        const task = rows[at];
+        if (!task || task.kind !== 'task') continue;
+        if (edit.kind === 'rename') rows[at] = { ...task, label: edit.label };
+        if (edit.kind === 'delete_subtree') rows.splice(at, edit.descendants + 1);
+        if (edit.kind === 'add_subtask') {
+          let end = at + 1;
+          for (const child of rows.slice(end)) {
+            if (child.kind !== 'task' || child.depth <= task.depth) break;
+            end++;
+          }
+          rows.splice(end, 0, { kind: 'task', label: edit.label, depth: task.depth + 1, done: false, id: `pending:child-${index}` });
+        }
+        break;
+      }
+    }
     if (edit.kind === 'add_task') {
       const rows = sections[edit.section === null ? 0 : edit.section + 1].rows;
       const last = rows.map(row => row.kind).lastIndexOf('task');
@@ -79,7 +108,7 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
   const tasks = sections.flatMap(section => section.rows).filter(row => row.kind === 'task');
   const completed = tasks.filter(task => draft.get(task.id) ?? task.done).length;
   return (
-    <article className="space-y-7">
+    <article ref={article} className="space-y-7">
       <header className="space-y-2">
         <h1 className="text-3xl font-semibold">{checklist.title}</h1>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -97,15 +126,15 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
       {sections.map((section, index) => (
         <section key={index}>
           {section.title && <h2 className="mb-1 text-lg font-semibold">{section.title}</h2>}
-          {section.rows.map(row => {
+          {section.rows.map((row, position) => {
             if (row.kind === 'note') return <p key={row.id} className="my-3 border-l-2 border-teal-600 pl-3 text-sm whitespace-pre-wrap">{row.text}</p>;
             const done = draft.get(row.id) ?? row.done;
             return (
-              <div key={row.id.split(':')[1]} className="flex items-start gap-3 py-2" style={{ paddingLeft: `min(${row.depth * 1.5}rem, 50%)` }}>
-                <input type="checkbox" aria-label={row.label} disabled={busy || !!failure || addingTasks} checked={done}
-                  onChange={() => enqueue({ ...row, done })} className="mt-1 size-4 shrink-0 cursor-pointer accent-teal-700" />
-                <span className={done ? 'text-zinc-500 line-through dark:text-zinc-400' : ''}>{row.label}</span>
-              </div>
+              <TaskRow key={row.id.split(':')[1]} task={row} done={done} shifting={shifting} commit={edit => {
+                const task = section.rows.slice(0, position).filter(item => item.kind === 'task').length;
+                focusAfterSave.current = { section: index, task };
+                enqueue(edit);
+              }} />
             );
           })}
           <AddInput key="input" label={section.title ? `Add task to ${section.title}` : 'Add ungrouped task'}

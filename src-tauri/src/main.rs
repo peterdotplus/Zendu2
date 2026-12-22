@@ -104,6 +104,27 @@ async fn create_checklist(
         .create(&handle, &parent, &name, false)
 }
 
+#[tauri::command]
+fn deletion_preview(
+    state: State<'_, Session>,
+    handle: String,
+    path: String,
+    id: String,
+) -> Result<Option<usize>, String> {
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .deletion_preview(&handle, &path, &id)
+}
+
+#[tauri::command]
+fn open_external(state: State<'_, Session>, handle: String, path: String) -> Result<(), String> {
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .open_external(&handle, &path)
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -118,7 +139,9 @@ fn main() {
             open_checklist,
             apply_edit,
             create_folder,
-            create_checklist
+            create_checklist,
+            deletion_preview,
+            open_external
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Zendu2");

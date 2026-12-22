@@ -196,6 +196,44 @@ impl Workspaces {
         crate::create::create(&self.require(handle)?.root, parent, name, folder)
     }
 
+    pub fn deletion_preview(
+        &self,
+        handle: &str,
+        path: &str,
+        id: &str,
+    ) -> Result<Option<usize>, String> {
+        self.require(handle)?;
+        let loaded = self
+            .loaded
+            .as_ref()
+            .filter(|file| file.path == path)
+            .ok_or("Checklist changed. Refresh first.")?;
+        let doc =
+            zendu2::parse(loaded.source.clone(), "").map_err(|_| "Cannot parse checklist.")?;
+        match zendu2::deletion_count(&doc, id) {
+            Ok(count) => Ok(Some(count)),
+            Err(zendu2::EditError::Ambiguous) => Ok(None),
+            Err(_) => Err("Task changed. Refresh first.".into()),
+        }
+    }
+
+    pub fn open_external(&self, handle: &str, path: &str) -> Result<(), String> {
+        let active = self.require(handle)?;
+        if !self.loaded.as_ref().is_some_and(|file| file.path == path) {
+            return Err("Select a checklist first.".into());
+        }
+        let file = crate::browse::resolve(&active.root, path)?;
+        if !file.is_file() {
+            return Err("Checklist unavailable.".into());
+        }
+        let windows = std::env::var_os("SystemRoot").ok_or("Windows directory unavailable.")?;
+        std::process::Command::new(PathBuf::from(windows).join("System32/notepad.exe"))
+            .arg(active.path.join(path))
+            .spawn()
+            .map_err(|e| format!("Cannot open Notepad: {e}"))?;
+        Ok(())
+    }
+
     pub fn save_edits(
         &mut self,
         handle: &str,

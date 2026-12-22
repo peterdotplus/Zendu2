@@ -40,6 +40,18 @@ pub struct Toggle {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Operation {
     Task(Toggle),
+    Rename {
+        id: String,
+        label: String,
+    },
+    AddSubtask {
+        id: String,
+        label: String,
+    },
+    DeleteSubtree {
+        id: String,
+        descendants: usize,
+    },
     AddSection {
         title: String,
     },
@@ -95,6 +107,21 @@ impl Loaded {
                         section_start,
                         label,
                     }
+                }
+                Operation::Rename { id, label } => {
+                    shifted = true;
+                    Edit::Rename { id, label }
+                }
+                Operation::AddSubtask { id, label } => {
+                    shifted = true;
+                    Edit::AddSubtask { parent: id, label }
+                }
+                Operation::DeleteSubtree { id, descendants } => {
+                    if zendu2::deletion_count(&doc, id) != Ok(*descendants) {
+                        return Err(Failure::Stale);
+                    }
+                    shifted = true;
+                    Edit::DeleteSubtree { id }
                 }
                 Operation::Task(toggle) => {
                     if shifted {
@@ -326,6 +353,41 @@ mod tests {
         assert!(loaded
             .replay(&doc.revision, &[add(Some(2), "Unknown")])
             .is_err());
+    }
+
+    #[test]
+    fn nested_edits_require_the_confirmed_subtree() {
+        let (_, loaded, parent) = fixture();
+        let child = Operation::AddSubtask {
+            id: parent.id,
+            label: "Café".into(),
+        };
+        let doc = loaded.replay(&loaded.revision, &[child]).unwrap();
+        let loaded = Loaded::new(&loaded.path, &doc);
+        let Row::Task { id, .. } = &doc.sections[0].rows[3] else {
+            panic!()
+        };
+        let doc = loaded
+            .replay(
+                &doc.revision,
+                &[Operation::Rename {
+                    id: id.clone(),
+                    label: "Café ☕".into(),
+                }],
+            )
+            .unwrap();
+        let loaded = Loaded::new(&loaded.path, &doc);
+        let Row::Task { id, .. } = &doc.sections[0].rows[2] else {
+            panic!()
+        };
+        let delete = |descendants| Operation::DeleteSubtree {
+            id: id.clone(),
+            descendants,
+        };
+        assert_eq!(zendu2::deletion_count(&doc, id), Ok(1));
+        assert!(loaded.replay(&doc.revision, &[delete(0)]).is_err());
+        let deleted = loaded.replay(&doc.revision, &[delete(1)]).unwrap();
+        assert_eq!(deleted.sections[0].rows.len(), 2);
     }
 
     #[test]
