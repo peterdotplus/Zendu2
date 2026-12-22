@@ -29,7 +29,7 @@ export function CreationControls() {
           event.preventDefault();
           if (locked || !canLeave(nameInput.current)) return;
           try {
-            await createItem(kind, name);
+            await createItem(kind, name, nameInput.current);
             start(null);
           } catch (reason) { setMessage(String(reason)); }
         }}>

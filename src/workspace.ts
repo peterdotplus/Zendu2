@@ -26,7 +26,7 @@ type View = {
   watchWarning: boolean;
   checkExternal: () => Promise<void>;
   directory: string;
-  createItem: (kind: Creation, name: string) => Promise<void>;
+  createItem: (kind: Creation, name: string, nameInput: HTMLInputElement | null) => Promise<void>;
   saving: boolean;
   saved: boolean;
   failure: Failure | null;
@@ -42,7 +42,7 @@ type View = {
   error: string | null;
   fileError: string | null;
   toggle: (path: string) => void;
-  run: (action: Action, path?: string) => Promise<void>;
+  run: (action: Action, path?: string, submittedInput?: HTMLInputElement | null) => Promise<void>;
 };
 
 function contains(entries: Entry[], path: string, folder = false): boolean {
@@ -130,7 +130,7 @@ export const useView = create<View>((set, get) => ({
       }
     }
   },
-  async createItem(kind, name) {
+  async createItem(kind, name, nameInput) {
     const { workspace, directory, busy, pending, saving } = get();
     if (!workspace || busy || saving || pending.length || get().failure) throw new Error('Wait for the current operation to finish.');
     set({ busy: true });
@@ -147,7 +147,8 @@ export const useView = create<View>((set, get) => ({
       }
       set({ tree, expanded });
       set({ busy: false });
-      await get().run('open', path);
+      // The creation form stays mounted until this navigation completes.
+            await get().run('open', path, nameInput);
     } finally {
       set({ busy: false });
     }
@@ -211,15 +212,15 @@ export const useView = create<View>((set, get) => ({
     else if (path) expanded.add(path);
     set({ expanded, directory: path });
   },
-  async run(action, path) {
+  async run(action, path, submittedInput) {
     if (get().busy) return;
     if (action === 'check_workspace') {
       return get().checkExternal();
     }
-    if (!canLeave() || get().failure) return;
+    if (!canLeave(submittedInput) || get().failure) return;
     const request = ++navigation;
     if (get().saving) await waitForIdle();
-    if (request !== navigation || get().busy || get().failure || get().pending.length || !canLeave()) return;
+    if (request !== navigation || get().busy || get().failure || get().pending.length || !canLeave(submittedInput)) return;
     ++inspection;
     set({ busy: true });
     try {
