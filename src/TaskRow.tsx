@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useRef, useState } from 'react';
 import { AddInput } from './Creation';
+import { canLeave, useDraft } from './drafts';
 import { useView, type RowEdit, type Task } from './workspace';
 
 type Props = {
@@ -18,6 +19,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
   const [count, setCount] = useState<number | null>();
   const trigger = useRef<HTMLButtonElement>(null);
   const editing = useRef(false);
+  const input = useDraft(mode === 'rename' && value !== task.label, setMessage);
   const locked = busy || !!failure || pending.length > 0;
   const context = { handle: workspace?.handle, path: selected };
 
@@ -29,7 +31,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
   }
 
   function rename() {
-    if (locked) return;
+    if (locked || !canLeave()) return;
     editing.current = true;
     setValue(task.label);
     setMessage('');
@@ -49,6 +51,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
   }
 
   async function actions() {
+    if (!canLeave()) return;
     if (mode !== 'idle') { cancel(); return; }
     setCount(undefined);
     setMode('actions');
@@ -67,7 +70,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
         <input type="checkbox" aria-label={task.label} checked={done} disabled={busy || !!failure || shifting}
           className="mt-2 size-4 shrink-0 cursor-pointer accent-teal-700" onChange={() => enqueue({ ...task, done })} />
         {mode === 'rename' ? (
-          <input autoFocus aria-label="Edit task" aria-invalid={!!message} className="flex-1" value={value}
+          <input ref={input} autoFocus aria-label="Edit task" aria-invalid={!!message} className="flex-1" value={value}
             onFocus={event => event.currentTarget.select()} readOnly={locked}
             onChange={event => { setValue(event.target.value); setMessage(''); }}
             onPaste={event => {
@@ -108,6 +111,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
           <p>Delete “{task.label}” and {count} {count === 1 ? 'subtask' : 'subtasks'}?</p>
           <button autoFocus className="border" onClick={cancel}>Cancel</button>
           <button className="ml-2 bg-red-700 text-white" disabled={locked} onClick={() => {
+            if (!canLeave()) return;
             setMode('idle');
             commit({ kind: 'delete_subtree', id: task.id, descendants: count });
           }}>Confirm delete</button>

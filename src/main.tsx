@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChecklistView, FolderTree } from './Browser';
 import { CreationControls } from './Creation';
-import { useView } from './workspace';
+import { useView, waitForIdle } from './workspace';
+import { canLeave } from './drafts';
 import './style.css';
 
 
@@ -12,19 +13,16 @@ function App() {
   const { workspace, busy, error, run, selected, checklist, fileError, tree } = useView();
   const [settings, setSettings] = useState(false);
   const desktop = isTauri();
-  const navigationLocked = busy || useView.getState().pending.length > 0;
+  const navigationLocked = busy || !!useView.getState().failure;
 
   useEffect(() => {
     if (!desktop) return;
     const guard = getCurrentWindow().onCloseRequested(async event => {
-      if (useView.getState().saving) {
-        await new Promise<void>(resolve => {
-          const stop = useView.subscribe(view => {
-            if (!view.saving) { stop(); resolve(); }
-          });
-        });
-      }
-      if (useView.getState().pending.length) {
+      // Closing via the title bar does not always blur the active WebView input.
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+      await waitForIdle();
+      const view = useView.getState();
+      if (!canLeave() || view.pending.length || view.saving || view.busy) {
         event.preventDefault();
         document.querySelector('[role="alert"]')?.scrollIntoView();
       }

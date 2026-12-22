@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { TaskRow } from './TaskRow';
+import { canLeave } from './drafts';
 import { AddInput } from './Creation';
 import { useView, type Checklist, type Entry } from './workspace';
 
 export function FolderTree({ entries }: { entries: Entry[] }) {
-  const { expanded, directory, selected, toggle, busy, pending, run } = useView();
+  const { expanded, directory, selected, toggle, busy, failure, run } = useView();
   return (
     <ul className="space-y-1">
       {entries.map(({ name, path, children }) => {
@@ -15,8 +16,8 @@ export function FolderTree({ entries }: { entries: Entry[] }) {
               className="flex w-full items-start gap-2 wrap-anywhere aria-current:bg-teal-100 aria-current:text-teal-950 dark:aria-current:bg-teal-900 dark:aria-current:text-teal-50"
               aria-expanded={children ? open : undefined}
               aria-current={selected === path ? 'page' : directory === path ? 'location' : undefined}
-              disabled={busy || (!children && pending.length > 0)}
-              onClick={() => children ? toggle(path) : run('open', path)}
+              disabled={busy || (!children && !!failure)}
+              onClick={() => children ? canLeave() && toggle(path) : run('open', path)}
             >
               <span aria-hidden="true" className="w-3 shrink-0 text-center opacity-70">{children ? (open ? '▾' : '▸') : '☑'}</span>
               {name}
@@ -113,7 +114,7 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
         <h1 className="text-3xl font-semibold">{checklist.title}</h1>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span role="status">{completed} of {tasks.length} completed{saving ? ' · Saving…' : failure ? ' · Not saved' : saved ? ' · Saved locally' : ''}</span>
-          <button className="border" disabled={busy || !!failure} onClick={() => setAddingSection(!addingSection)}>Add section</button>
+          <button className="border" disabled={busy || !!failure} onClick={() => { if (canLeave()) setAddingSection(!addingSection); }}>Add section</button>
         </div>
       </header>
       <Recovery />

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/workspace.test.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },

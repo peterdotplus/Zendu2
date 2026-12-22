@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { canLeave, useDraft } from './drafts';
 import { useView, type Creation } from './workspace';
 
 export function CreationControls() {
@@ -6,8 +7,10 @@ export function CreationControls() {
   const [kind, setKind] = useState<Creation | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  const nameInput = useDraft(!!name || !!message, setMessage);
   const locked = !workspace || !!error || busy || pending.length > 0;
   function start(next: Creation | null) {
+    if (next && !canLeave()) return;
     setKind(next);
     setName('');
     setMessage('');
@@ -15,7 +18,7 @@ export function CreationControls() {
   return (
     <>
       <button className="font-semibold wrap-anywhere hover:underline" title={workspace?.path}
-        disabled={!workspace || busy} onClick={() => toggle('')}>
+        disabled={!workspace || busy} onClick={() => canLeave() && toggle('')}>
         {workspace?.name ?? 'No folder open'}
       </button>
       {directory && <p className="px-3 py-1 text-xs wrap-anywhere opacity-75">In: {directory}</p>}
@@ -24,14 +27,14 @@ export function CreationControls() {
       {kind && workspace && (
         <form className="grid gap-2 p-1 text-sm" onSubmit={async event => {
           event.preventDefault();
-          if (locked) return;
+          if (locked || !canLeave(nameInput.current)) return;
           try {
             await createItem(kind, name);
             start(null);
           } catch (reason) { setMessage(String(reason)); }
         }}>
           <label className="wrap-anywhere" htmlFor="new-item">Create in {directory || workspace.name}</label>
-          <input key={kind} autoFocus id="new-item" aria-label={`${kind === 'folder' ? 'Folder' : 'Checklist'} name`}
+          <input ref={nameInput} key={kind} autoFocus id="new-item" aria-label={`${kind === 'folder' ? 'Folder' : 'Checklist'} name`}
             value={name} placeholder="Name" readOnly={locked}
             onChange={event => { setName(event.target.value); setMessage(''); }}
             onKeyDown={event => { if (event.key === 'Escape') start(null); }} />
@@ -58,6 +61,7 @@ export function AddInput({ label, sectionName, focus, submit, cancel }: InputPro
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const locked = useView(view => view.busy || !!view.failure);
+  const input = useDraft(!!value || !!error, setError);
   return (
     <form className="mt-3 text-sm" onSubmit={event => {
       event.preventDefault();
@@ -71,7 +75,7 @@ export function AddInput({ label, sectionName, focus, submit, cancel }: InputPro
       setError('');
     }}>
       <div className="flex flex-wrap gap-2">
-        <input autoFocus={focus} className="flex-1" value={value} readOnly={locked} aria-label={label}
+        <input ref={input} autoFocus={focus} className="flex-1" value={value} readOnly={locked} aria-label={label}
           placeholder={sectionName ? 'Section name' : '+ Add task'}
           onChange={event => { setValue(event.target.value); setError(''); }}
           onPaste={event => {

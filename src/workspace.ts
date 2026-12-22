@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
+import { canLeave, hasDraft } from './drafts';
 
 type Workspace = { handle: string; name: string; path: string; last_checklist: string | null };
 export type Entry = { name: string; path: string; children: Entry[] | null };
@@ -46,6 +47,32 @@ function contains(entries: Entry[], path: string): boolean {
   return entries.some(entry => entry.children ? contains(entry.children, path) : entry.path === path);
 }
 
+// A second navigation request while saving supersedes the first, not the save itself.
+let navigation = 0;
+
+export function waitForIdle(): Promise<void> {
+  const { busy, saving } = useView.getState();
+  if (!busy && !saving) return Promise.resolve();
+  return new Promise(resolve => {
+    const stop = useView.subscribe(view => {
+      if (view.busy || view.saving) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+function reconcile(pending: Operation[], previous: Checklist, confirmed: Checklist): Operation[] {
+  // Only marker toggles and appended headings preserve all previous row offsets.
+  const [accepted, ...remaining] = pending;
+  if (accepted.kind !== 'task' && accepted.kind !== 'add_section') return remaining;
+  return remaining.map(edit => {
+    if (edit.kind !== 'task' || !edit.id.startsWith(`${previous.revision}:`)) return edit;
+    const id = confirmed.revision + edit.id.slice(previous.revision.length);
+    return { ...edit, id };
+  });
+}
+
 const empty = { directory: '', tree: [], expanded: new Set<string>(), selected: null, checklist: null, fileError: null };
 
 export const useView = create<View>((set, get) => ({
@@ -83,38 +110,38 @@ export const useView = create<View>((set, get) => ({
     if (!saving) void get().save();
   },
   async save(asCopy = false) {
-    if (get().saving || !get().pending.length) return;
+    if (get().saving || !get().pending.length || (asCopy && !canLeave())) return;
+    const { workspace, selected } = get();
+    const current = () => get().workspace?.handle === workspace?.handle && get().selected === selected;
     set({ saving: true, failure: asCopy ? get().failure : null });
     try {
       while (get().pending.length) {
-        const { workspace, selected, checklist, pending } = get();
+        const { checklist, pending } = get();
         if (!workspace || !selected || !checklist) throw { kind: 'stale' };
         const operations = asCopy ? pending : pending.slice(0, 1);
         const [path, confirmed] = await invoke<[string, Checklist]>('apply_edit', {
           handle: workspace.handle, path: selected, revision: checklist.revision, operations, asCopy,
         });
+        if (!current()) return;
+        if (get().checklist !== checklist || get().pending[0] !== pending[0]) throw { kind: 'stale' };
         if (asCopy) {
           set({ selected: path, pending: [], checklist: null, saving: false, failure: null });
           await get().run('refresh');
           return;
         }
-        // Checkbox positions are stable only across other checkbox edits.
-        const remaining = get().pending.slice(1).map(edit =>
-          edit.kind === 'task' && operations[0].kind === 'task'
-            ? { ...edit, id: edit.id.replace(`${checklist.revision}:`, `${confirmed.revision}:`) }
-            : edit,
-        );
+        const remaining = reconcile(get().pending, checklist, confirmed);
         set({ checklist: confirmed, pending: remaining, saved: !remaining.length });
       }
     } catch (reason) {
+      if (!current()) return;
       const failure = reason as Failure;
       set({ failure: failure?.kind ? failure : { kind: 'io', message: String(reason) } });
     } finally {
-      set({ saving: false });
+      if (current()) set({ saving: false });
     }
   },
   discard() {
-    if (get().saving || !get().failure) return;
+    if (get().saving || !get().failure || !canLeave()) return;
     set({ pending: [], failure: null, checklist: null });
     void get().run('refresh');
   },
@@ -128,13 +155,23 @@ export const useView = create<View>((set, get) => ({
     set({ expanded, directory: path });
   },
   async run(action, path) {
-    if (get().busy || get().pending.length || get().saving) return;
+    if (get().busy) return;
+    if (action === 'check_workspace') {
+      const { workspace } = get();
+      if (!workspace || get().pending.length || hasDraft()) return;
+      try {
+        await invoke(action);
+      } catch (reason) {
+        if (get().workspace === workspace && !get().busy && !get().pending.length && !hasDraft()) set({ error: String(reason) });
+      }
+      return;
+    }
+    if (!canLeave()) return;
+    const request = ++navigation;
+    if (get().saving) await waitForIdle();
+    if (request !== navigation || get().busy || get().pending.length || !canLeave()) return;
     set({ busy: true });
     try {
-      if (action === 'check_workspace') {
-        await invoke(action);
-        return;
-      }
       if (action === 'restore_workspace' || action === 'choose_workspace') {
         const workspace = await invoke<Workspace | null>(action);
         if (!workspace && action === 'choose_workspace') return;
@@ -161,9 +198,9 @@ export const useView = create<View>((set, get) => ({
       set({ selected: path, expanded, directory, checklist: null, fileError: null, saved: false });
       try {
         const checklist = await invoke<Checklist>('open_checklist', { handle, path });
-        set({ checklist });
+        if (get().workspace === workspace && get().selected === path) set({ checklist });
       } catch (reason) {
-        set({ fileError: String(reason) });
+        if (get().workspace === workspace && get().selected === path) set({ fileError: String(reason) });
       }
     } catch (reason) {
       set({ error: String(reason) });
