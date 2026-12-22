@@ -1,6 +1,6 @@
 # Zendu2
 
-Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Choose a workspace with **Open folder** or switch with **Settings → Change folder**. Folder selection does not create checklist files. Browsing and editing are not enabled yet.
+Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Choose a workspace with **Open folder** or switch with **Settings → Change folder**. Expand folders to browse Markdown checklists read-only. **Refresh** reloads the tree and selected file after external changes. Hidden entries, links and junctions are excluded. Zendu2 remembers the last successfully opened checklist without writing to the workspace.
 
 ## Windows prerequisites
 
@@ -32,4 +32,4 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 Choose an empty disposable folder and restart. The folder should reopen and remain empty. Cancel **Settings → Change folder** to keep the selection. Move the folder while the app is closed and relaunch: use **Retry** after restoring it or **Choose another folder**. Zendu2 never recreates a missing workspace.
 
-Windows stores the absolute folder path and local preferences in `%APPDATA%\plus.peter.zendu2\settings.toml`, outside the workspace. If settings are malformed, correct them and retry, or choose another folder to replace them.
+Windows stores the absolute folder path, relative checklist path and local preferences in `%APPDATA%\plus.peter.zendu2\settings.toml`, outside the workspace. If settings are malformed, correct them and retry, or choose another folder to replace them.

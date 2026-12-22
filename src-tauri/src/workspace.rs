@@ -12,11 +12,15 @@ pub struct Workspace {
     handle: String,
     name: String,
     path: PathBuf,
+    #[serde(skip)]
+    root: PathBuf,
+    last_checklist: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct Settings {
     workspace: PathBuf,
+    last_checklist: Option<String>,
     #[serde(default = "system_theme")]
     theme: String,
     #[serde(default = "enabled")]
@@ -57,7 +61,7 @@ impl Workspaces {
         }
     }
 
-    fn validate(&self, root: &Path) -> Result<(), String> {
+    fn validate(&self, root: &Path) -> Result<PathBuf, String> {
         if !root.is_absolute() || root.to_str().is_none() {
             return Err("The workspace must be an absolute Unicode path.".into());
         }
@@ -82,18 +86,21 @@ impl Workspaces {
         if ancestor
             .canonicalize()
             .map_err(|e| e.to_string())?
-            .starts_with(resolved)
+            .starts_with(&resolved)
         {
             return Err(
                 "Choose a folder that does not contain Zendu2’s settings directory.".into(),
             );
         }
-        Ok(())
+        Ok(resolved)
     }
 
-    fn activate(&mut self, path: PathBuf) -> Workspace {
+    fn activate(&mut self, settings: Settings, root: PathBuf) -> Workspace {
+        let path = settings.workspace;
         let workspace = Workspace {
             handle: Uuid::new_v4().to_string(),
+            root,
+            last_checklist: settings.last_checklist,
             name: path
                 .file_name()
                 .unwrap_or(path.as_os_str())
@@ -110,13 +117,13 @@ impl Workspaces {
             self.active = None;
             return Ok(None);
         };
-        self.validate(&settings.workspace)?;
-        Ok(Some(self.activate(settings.workspace)))
+        let root = self.validate(&settings.workspace)?;
+        Ok(Some(self.activate(settings, root)))
     }
 
     pub fn check(&self) -> Result<Option<Workspace>, String> {
         if let Some(active) = &self.active {
-            self.validate(&active.path)?;
+            self.require(&active.handle)?;
         }
         Ok(self.active.clone())
     }
@@ -125,17 +132,58 @@ impl Workspaces {
         let Some(root) = selected else {
             return Ok(None);
         };
-        self.validate(&root)?;
+        let resolved = self.validate(&root)?;
         let mut settings = self.settings(true)?.unwrap_or_else(|| Settings {
             workspace: root.clone(),
+            last_checklist: None,
             theme: system_theme(),
             auto_save: true,
         });
-        settings.workspace = root.clone();
-        let text = toml::to_string(&settings).map_err(|e| e.to_string())?;
+        if settings.workspace != root {
+            settings.last_checklist = None;
+        }
+        settings.workspace = root;
+        self.save_settings(&settings)?;
+        Ok(Some(self.activate(settings, resolved)))
+    }
+
+    fn require(&self, handle: &str) -> Result<&Workspace, String> {
+        let active = self
+            .active
+            .as_ref()
+            .filter(|w| w.handle == handle)
+            .ok_or("Workspace has changed. Reopen the folder.")?;
+        if self.validate(&active.path)? != active.root {
+            return Err("The workspace now points to a different folder. Choose it again.".into());
+        }
+        Ok(active)
+    }
+
+    pub fn list_tree(&self, handle: &str) -> Result<Vec<crate::browse::Entry>, String> {
+        crate::browse::list(&self.require(handle)?.root)
+    }
+
+    pub fn open_checklist(&mut self, handle: &str, path: &str) -> Result<zendu2::Document, String> {
+        let active = self.require(handle)?;
+        let document = crate::browse::open(&active.root, path)?;
+        if active.last_checklist.as_deref() != Some(path) {
+            let mut settings = self
+                .settings(false)?
+                .filter(|s| s.workspace == active.path)
+                .ok_or("Workspace settings changed. Reopen the folder.")?;
+            settings.last_checklist = Some(path.to_owned());
+            self.save_settings(&settings)?;
+            if let Some(active) = &mut self.active {
+                active.last_checklist = settings.last_checklist;
+            }
+        }
+        Ok(document)
+    }
+
+    fn save_settings(&self, settings: &Settings) -> Result<(), String> {
+        let text = toml::to_string(settings).map_err(|e| e.to_string())?;
         self.save(&text)
-            .map_err(|e| format!("Cannot save workspace settings: {e}"))?;
-        Ok(Some(self.activate(root)))
+            .map_err(|e| format!("Cannot save workspace settings: {e}"))
     }
 
     fn save(&self, text: &str) -> io::Result<()> {
@@ -151,6 +199,126 @@ impl Workspaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_metadata_and_remembers_only_successfully_opened_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Demo");
+        let config = temp.path().join("config");
+        for folder in ["peter.plus", "Personal", ".git", ".hidden"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(
+                root.join(folder).join("Marketing.md"),
+                include_bytes!("../Marketing.md"),
+            )
+            .unwrap();
+        }
+        for file in ["Inbox.MD", "ignore.txt", ".private.md"] {
+            fs::write(root.join(file), b"").unwrap();
+        }
+        fs::write(root.join("bad.md"), [0xff]).unwrap();
+        fs::write(root.join("Conflict.md"), "<<<<<<< HEAD").unwrap();
+        let mut session = Workspaces::new(config.clone());
+        let handle = session.choose(Some(root.clone())).unwrap().unwrap().handle;
+        let tree = session.list_tree(&handle).unwrap();
+        assert_eq!(
+            tree.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Personal", "peter.plus", "bad", "Conflict", "Inbox"]
+        );
+        assert_eq!(
+            tree[0].children.as_ref().unwrap()[0].path,
+            "Personal/Marketing.md"
+        );
+        let empty = session.open_checklist(&handle, "Inbox.MD").unwrap();
+        assert_eq!(empty.title, "Inbox");
+        assert!(empty.sections.is_empty());
+        for path in ["Personal/Marketing.md", "peter.plus/Marketing.md"] {
+            let doc = session.open_checklist(&handle, path).unwrap();
+            assert_eq!(doc.source, include_bytes!("../Marketing.md"));
+            assert_eq!(
+                session
+                    .settings(false)
+                    .unwrap()
+                    .unwrap()
+                    .last_checklist
+                    .as_deref(),
+                Some(path)
+            );
+        }
+        for invalid in [
+            "bad.md",
+            "Conflict.md",
+            "ignore.txt",
+            ".private.md",
+            ".git/Marketing.md",
+            "../Inbox.MD",
+            "Personal/../Inbox.MD",
+            "Personal\\Marketing.md",
+            "/Inbox.MD",
+            "C:/Inbox.MD",
+            "Inbox.MD:stream.md",
+        ] {
+            assert!(
+                session.open_checklist(&handle, invalid).is_err(),
+                "accepted {invalid}"
+            );
+        }
+        let mut restart = Workspaces::new(config);
+        let restored = restart.restore().unwrap().unwrap();
+        assert_eq!(
+            restored.last_checklist.as_deref(),
+            Some("peter.plus/Marketing.md")
+        );
+        let next = temp.path().join("Next");
+        fs::create_dir(&next).unwrap();
+        fs::write(next.join("Inbox.MD"), "# Other").unwrap();
+        assert!(session
+            .choose(Some(next))
+            .unwrap()
+            .unwrap()
+            .last_checklist
+            .is_none());
+        assert!(session.list_tree(&handle).is_err());
+        assert!(session.open_checklist(&handle, "Inbox.MD").is_err());
+    }
+
+    #[test]
+    fn rechecks_redirected_directory_after_listing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Demo");
+        let child = root.join("Nested");
+        let outside = temp.path().join("Outside");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("Inbox.md"), "# Inbox").unwrap();
+        let mut session = Workspaces::new(temp.path().join("config"));
+        let handle = session.choose(Some(root.clone())).unwrap().unwrap().handle;
+        assert_eq!(session.list_tree(&handle).unwrap().len(), 1);
+        fs::rename(&child, &outside).unwrap();
+        #[cfg(windows)]
+        {
+            use std::process::Command;
+            assert!(Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&child)
+                .arg(&outside)
+                .status()
+                .unwrap()
+                .success());
+            let hidden = root.join("Hidden.md");
+            fs::write(&hidden, "Hidden").unwrap();
+            assert!(Command::new("attrib")
+                .arg("+h")
+                .arg(hidden)
+                .status()
+                .unwrap()
+                .success());
+            assert!(session.open_checklist(&handle, "Hidden.md").is_err());
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &child).unwrap();
+        assert!(session.open_checklist(&handle, "Nested/Inbox.md").is_err());
+        assert!(session.list_tree(&handle).unwrap().is_empty());
+    }
 
     #[test]
     fn restart_move_retry_and_recover_without_workspace_writes() {

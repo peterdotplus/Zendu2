@@ -1,40 +1,13 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { create } from 'zustand';
+import { ChecklistView, FolderTree } from './Browser';
+import { useView } from './workspace';
 import './style.css';
 
-type Workspace = { handle: string; name: string; path: string };
-type Action = 'restore_workspace' | 'choose_workspace' | 'check_workspace';
-type View = {
-  workspace: Workspace | null;
-  busy: boolean;
-  error: string | null;
-  run: (action: Action) => Promise<void>;
-};
-
-const useView = create<View>((set, get) => ({
-  workspace: null,
-  busy: false,
-  error: null,
-  async run(action) {
-    if (get().busy) return;
-    set({ busy: true });
-    try {
-      const workspace = await invoke<Workspace | null>(action);
-      if (workspace || action !== 'choose_workspace') {
-        set({ workspace, error: null });
-      }
-    } catch (reason) {
-      set({ error: String(reason) });
-    } finally {
-      set({ busy: false });
-    }
-  },
-}));
 
 function App() {
-  const { workspace, busy, error, run } = useView();
+  const { workspace, busy, error, run, selected, checklist, fileError, tree } = useView();
   const [settings, setSettings] = useState(false);
   const desktop = isTauri();
 
@@ -63,12 +36,24 @@ function App() {
         </p>
         <button disabled>New folder</button>
         <button disabled>New checklist</button>
+        {workspace && !error && (
+          <nav aria-label="Checklists" className="my-3 border-t border-zinc-200 pt-2 dark:border-zinc-700">
+            <button className="mb-2 w-full text-teal-700 dark:text-teal-300" disabled={busy} onClick={() => run('refresh')}>Refresh</button>
+            <FolderTree entries={tree} />
+          </nav>
+        )}
         <nav className="mt-auto grid gap-2 pt-6" aria-label="Workspace settings">
           <button aria-expanded={settings} onClick={() => setSettings(!settings)}>Settings</button>
           {settings && <button disabled={!desktop || busy} onClick={choose}>Change folder</button>}
         </nav>
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6" aria-busy={busy}>
+        {selected && !error ? (
+          <div className="mx-auto max-w-2xl space-y-3 wrap-anywhere">
+            <p className="text-sm text-teal-700 dark:text-teal-300">{selected.slice(0, -3).split('/').join(' / ')}</p>
+            {fileError ? <p role="alert">{fileError}</p> : checklist ? <ChecklistView checklist={checklist} /> : <p role="status">Loading checklist…</p>}
+          </div>
+        ) : (
         <div className="mx-auto flex min-h-full max-w-md flex-col items-start justify-center gap-4 wrap-anywhere">
           {error ? (
             <>
@@ -83,7 +68,7 @@ function App() {
             <>
               <h1 className="text-2xl font-semibold">{workspace.name}</h1>
               <p className="text-sm opacity-75">{workspace.path}</p>
-              <p>Folder connected. Checklist browsing isn’t available yet.</p>
+              <p>{busy ? 'Loading…' : tree.length ? 'Select a checklist in the sidebar.' : 'No checklists found. Add a Markdown file in Explorer and click Refresh.'}</p>
             </>
           ) : (
             <>
@@ -93,6 +78,7 @@ function App() {
             </>
           )}
         </div>
+        )}
       </main>
     </div>
   );
