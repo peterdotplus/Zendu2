@@ -1,14 +1,53 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod workspace;
+
+use std::sync::Mutex;
+use tauri::{Manager, State};
+use workspace::{Workspace, Workspaces};
+
+type Session = Mutex<Workspaces>;
+
 #[tauri::command]
-fn sample_checklist() -> Result<zendu2::Document, &'static str> {
-    zendu2::parse(include_bytes!("../Marketing.md").to_vec(), "Marketing")
-        .map_err(|_| "The sample contains invalid UTF-8 or unresolved conflict markers.")
+fn restore_workspace(state: State<'_, Session>) -> Result<Option<Workspace>, String> {
+    state.lock().map_err(|_| "Workspace unavailable")?.restore()
+}
+
+#[tauri::command]
+fn check_workspace(state: State<'_, Session>) -> Result<Option<Workspace>, String> {
+    state.lock().map_err(|_| "Workspace unavailable")?.check()
+}
+
+#[tauri::command]
+async fn choose_workspace(
+    window: tauri::WebviewWindow,
+    state: State<'_, Session>,
+) -> Result<Option<Workspace>, String> {
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_parent(&window)
+            .set_title("Choose a workspace")
+            .pick_folder()
+    })
+    .await
+    .map_err(|_| "Could not open the folder picker")?;
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .choose(folder)
 }
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![sample_checklist])
+        .setup(|app| {
+            app.manage(Mutex::new(Workspaces::new(app.path().app_config_dir()?)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            restore_workspace,
+            check_workspace,
+            choose_workspace
+        ])
         .run(tauri::generate_context!())
         .expect("Failed to run Zendu2");
 }

@@ -1,6 +1,6 @@
 # Zendu2
 
-Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Rust parses the embedded `src-tauri/Marketing.md` sample for the read-only desktop view. This version does not select, create or remember a workspace.
+Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Choose a workspace with **Open folder** or switch with **Settings → Change folder**. Folder selection does not create checklist files. Browsing and editing are not enabled yet.
 
 ## Windows prerequisites
 
@@ -20,7 +20,7 @@ npm.cmd ci
 npm.cmd run tauri dev
 ```
 
-The desktop command starts Vite on `127.0.0.1:1420`. Do not start a separate Vite server first. Close the window to stop development. `npm.cmd run dev` previews only the shell in a browser; the sample requires the desktop Rust command.
+The desktop command starts Vite on `127.0.0.1:1420`. Do not start a separate Vite server first. Close the window to stop development. `npm.cmd run dev` previews only the shell in a browser; the native picker requires the desktop app.
 
 ## Checks
 
@@ -30,4 +30,6 @@ cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-In the desktop window, Tab to **Sample checklist** and press Enter. Expect Marketing, 2 of 6 completed, and disabled file and editing controls. Resize to check wrapping and sidebar navigation. Close and relaunch: the main pane should be empty again, with no workspace created.
+Choose an empty disposable folder and restart. The folder should reopen and remain empty. Cancel **Settings → Change folder** to keep the selection. Move the folder while the app is closed and relaunch: use **Retry** after restoring it or **Choose another folder**. Zendu2 never recreates a missing workspace.
+
+Windows stores the absolute folder path and local preferences in `%APPDATA%\plus.peter.zendu2\settings.toml`, outside the workspace. If settings are malformed, correct them and retry, or choose another folder to replace them.

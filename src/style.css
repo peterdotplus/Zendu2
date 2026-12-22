@@ -16,10 +16,14 @@ button {
   @apply rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50;
 }
 
-nav button {
-  @apply cursor-pointer hover:bg-zinc-200 dark:hover:bg-zinc-800;
+button:enabled {
+  cursor: pointer;
 }
 
-nav button[aria-pressed='true'] {
-  @apply bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200;
+nav button:enabled:hover {
+  @apply bg-zinc-200 dark:bg-zinc-800;
+}
+
+button.primary {
+  @apply bg-teal-700 text-white enabled:hover:bg-teal-800 dark:bg-teal-400 dark:text-zinc-950 dark:enabled:hover:bg-teal-300;
 }
