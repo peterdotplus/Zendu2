@@ -1,2 +1,3 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+/src-tauri/Marketing.md text eol=lf
