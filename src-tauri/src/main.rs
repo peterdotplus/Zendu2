@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browse;
+mod save;
 mod workspace;
 
 use std::sync::Mutex;
@@ -61,6 +62,21 @@ async fn open_checklist(
         .open_checklist(&handle, &path)
 }
 
+#[tauri::command]
+async fn apply_edit(
+    state: State<'_, Session>,
+    handle: String,
+    path: String,
+    revision: String,
+    toggles: Vec<save::Toggle>,
+    as_copy: bool,
+) -> Result<(String, zendu2::Document), save::Failure> {
+    state
+        .lock()
+        .map_err(|_| save::Failure::Io("Workspace unavailable".into()))?
+        .save_toggles(&handle, &path, &revision, &toggles, as_copy)
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -72,7 +88,8 @@ fn main() {
             check_workspace,
             choose_workspace,
             list_tree,
-            open_checklist
+            open_checklist,
+            apply_edit
         ])
         .run(tauri::generate_context!())
         .expect("Failed to run Zendu2");

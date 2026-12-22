@@ -1,6 +1,8 @@
 # Zendu2
 
-Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Choose a workspace with **Open folder** or switch with **Settings → Change folder**. Expand folders to browse Markdown checklists read-only. **Refresh** reloads the tree and selected file after external changes. Hidden entries, links and junctions are excluded. Zendu2 remembers the last successfully opened checklist without writing to the workspace.
+Windows desktop checklist shell built with Tauri 2, React, strict TypeScript, Tailwind CSS and Zustand. Choose a workspace with **Open folder** or switch with **Settings → Change folder**. Expand folders to browse Markdown checklists. Click a checkbox or press Space on it to toggle and save locally. **Refresh** reloads the tree and selected file after external changes. Hidden entries, links and junctions are excluded. Browsing alone does not write to the workspace.
+
+Wait for **Saved locally** before pulling or editing externally. This does not commit or push to Git. Zendu2 checks the original bytes immediately before atomic replacement, but there is still a small race with concurrent writers. If the file changed or disappeared, save your draft as a new sibling copy or confirm **Reload from disk** to discard it. For I/O errors, restore access and retry. Resolve pending changes before switching lists or closing the window.
 
 ## Windows prerequisites
 

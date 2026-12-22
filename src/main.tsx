@@ -1,4 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChecklistView, FolderTree } from './Browser';
@@ -10,16 +11,33 @@ function App() {
   const { workspace, busy, error, run, selected, checklist, fileError, tree } = useView();
   const [settings, setSettings] = useState(false);
   const desktop = isTauri();
+  const navigationLocked = busy || useView.getState().pending.length > 0;
 
   useEffect(() => {
     if (!desktop) return;
+    const guard = getCurrentWindow().onCloseRequested(async event => {
+      if (useView.getState().saving) {
+        await new Promise<void>(resolve => {
+          const stop = useView.subscribe(view => {
+            if (!view.saving) { stop(); resolve(); }
+          });
+        });
+      }
+      if (useView.getState().pending.length) {
+        event.preventDefault();
+        document.querySelector('[role="alert"]')?.scrollIntoView();
+      }
+    });
     void run('restore_workspace');
     const check = () => {
       const view = useView.getState();
       if (view.workspace && !view.error) void run('check_workspace');
     };
     window.addEventListener('focus', check);
-    return () => window.removeEventListener('focus', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      void guard.then(unlisten => unlisten());
+    };
   }, [desktop, run]);
 
   const choose = async () => {
@@ -38,13 +56,13 @@ function App() {
         <button disabled>New checklist</button>
         {workspace && !error && (
           <nav aria-label="Checklists" className="my-3 border-t border-zinc-200 pt-2 dark:border-zinc-700">
-            <button className="mb-2 w-full text-teal-700 dark:text-teal-300" disabled={busy} onClick={() => run('refresh')}>Refresh</button>
+            <button className="mb-2 w-full text-teal-700 dark:text-teal-300" disabled={navigationLocked} onClick={() => run('refresh')}>Refresh</button>
             <FolderTree entries={tree} />
           </nav>
         )}
         <nav className="mt-auto grid gap-2 pt-6" aria-label="Workspace settings">
           <button aria-expanded={settings} onClick={() => setSettings(!settings)}>Settings</button>
-          {settings && <button disabled={!desktop || busy} onClick={choose}>Change folder</button>}
+          {settings && <button disabled={!desktop || navigationLocked} onClick={choose}>Change folder</button>}
         </nav>
       </aside>
       <main className="min-w-0 flex-1 overflow-y-auto p-6" aria-busy={busy}>

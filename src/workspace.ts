@@ -6,13 +6,23 @@ export type Entry = { name: string; path: string; children: Entry[] | null };
 type Row =
   | { kind: 'task'; id: string; label: string; done: boolean; depth: number }
   | { kind: 'note'; id: string; text: string };
+export type Task = Extract<Row, { kind: 'task' }>;
 export type Checklist = {
+  revision: string;
   title: string;
   sections: { title: string | null; span: { start: number }; rows: Row[] }[];
 };
 
 type Action = 'restore_workspace' | 'choose_workspace' | 'check_workspace' | 'refresh' | 'open';
+type Failure = { kind: 'conflict' | 'stale' | 'io'; message?: string };
 type View = {
+  pending: Task[];
+  saving: boolean;
+  saved: boolean;
+  failure: Failure | null;
+  check: (task: Task) => void;
+  save: (asCopy?: boolean) => Promise<void>;
+  discard: () => void;
   workspace: Workspace | null;
   tree: Entry[];
   expanded: Set<string>;
@@ -33,6 +43,50 @@ const empty = { tree: [], expanded: new Set<string>(), selected: null, checklist
 
 export const useView = create<View>((set, get) => ({
   ...empty,
+  pending: [],
+  saving: false,
+  saved: false,
+  failure: null,
+  check(task) {
+    const { busy, pending, failure, saving } = get();
+    if (busy || failure) return;
+    set({ pending: [...pending, task], saved: false });
+    if (!saving) void get().save();
+  },
+  async save(asCopy = false) {
+    if (get().saving || !get().pending.length) return;
+    set({ saving: true, failure: asCopy ? get().failure : null });
+    try {
+      while (get().pending.length) {
+        const { workspace, selected, checklist, pending } = get();
+        if (!workspace || !selected || !checklist) throw { kind: 'stale' };
+        const toggles = asCopy ? pending : pending.slice(0, 1);
+        const [path, confirmed] = await invoke<[string, Checklist]>('apply_edit', {
+          handle: workspace.handle, path: selected, revision: checklist.revision, toggles, asCopy,
+        });
+        if (asCopy) {
+          set({ selected: path, pending: [], checklist: null, saving: false, failure: null });
+          await get().run('refresh');
+          return;
+        }
+        // Only marker bytes change. Keep queued positions and expected states, not old revisions.
+        const remaining = get().pending.slice(1).map(task => ({
+          ...task, id: task.id.replace(`${checklist.revision}:`, `${confirmed.revision}:`),
+        }));
+        set({ checklist: confirmed, pending: remaining, saved: !remaining.length });
+      }
+    } catch (reason) {
+      const failure = reason as Failure;
+      set({ failure: failure?.kind ? failure : { kind: 'io', message: String(reason) } });
+    } finally {
+      set({ saving: false });
+    }
+  },
+  discard() {
+    if (get().saving || !get().failure) return;
+    set({ pending: [], failure: null, checklist: null });
+    void get().run('refresh');
+  },
   workspace: null,
   busy: false,
   error: null,
@@ -43,7 +97,7 @@ export const useView = create<View>((set, get) => ({
     set({ expanded });
   },
   async run(action, path) {
-    if (get().busy) return;
+    if (get().busy || get().pending.length || get().saving) return;
     set({ busy: true });
     try {
       if (action === 'check_workspace') {
@@ -53,7 +107,7 @@ export const useView = create<View>((set, get) => ({
       if (action === 'restore_workspace' || action === 'choose_workspace') {
         const workspace = await invoke<Workspace | null>(action);
         if (!workspace && action === 'choose_workspace') return;
-        set({ ...empty, workspace, error: null });
+        set({ ...empty, workspace, error: null, saved: false });
       }
       const { workspace, selected } = get();
       if (!workspace) return;
@@ -72,7 +126,7 @@ export const useView = create<View>((set, get) => ({
       if (action !== 'refresh') {
         for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) expanded.add(path.slice(0, i));
       }
-      set({ selected: path, expanded, checklist: null, fileError: null });
+      set({ selected: path, expanded, checklist: null, fileError: null, saved: false });
       try {
         const checklist = await invoke<Checklist>('open_checklist', { handle, path });
         set({ checklist });

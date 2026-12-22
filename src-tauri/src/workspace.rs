@@ -1,3 +1,4 @@
+use crate::save::{self, Failure, Loaded, Toggle};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -37,6 +38,7 @@ fn enabled() -> bool {
 pub struct Workspaces {
     config: PathBuf,
     active: Option<Workspace>,
+    loaded: Option<Loaded>,
 }
 
 impl Workspaces {
@@ -44,6 +46,7 @@ impl Workspaces {
         Self {
             config,
             active: None,
+            loaded: None,
         }
     }
 
@@ -108,12 +111,14 @@ impl Workspaces {
                 .into_owned(),
             path,
         };
+        self.loaded = None;
         self.active = Some(workspace.clone());
         workspace
     }
 
     pub fn restore(&mut self) -> Result<Option<Workspace>, String> {
         let Some(settings) = self.settings(false)? else {
+            self.loaded = None;
             self.active = None;
             return Ok(None);
         };
@@ -177,7 +182,32 @@ impl Workspaces {
                 active.last_checklist = settings.last_checklist;
             }
         }
+        self.loaded = Some(Loaded::new(path, &document));
         Ok(document)
+    }
+
+    pub fn save_toggles(
+        &mut self,
+        handle: &str,
+        path: &str,
+        revision: &str,
+        toggles: &[Toggle],
+        as_copy: bool,
+    ) -> Result<(String, zendu2::Document), Failure> {
+        let active = self.require(handle).map_err(Failure::Io)?;
+        let loaded = self
+            .loaded
+            .as_ref()
+            .filter(|file| file.path == path)
+            .ok_or(Failure::Stale)?;
+        let draft = loaded.replay(revision, toggles)?;
+        if as_copy {
+            let copy = save::copy(&active.root, path, &draft.source)?;
+            return Ok((copy, draft));
+        }
+        save::replace(&active.root, loaded, &draft.source)?;
+        self.loaded = Some(Loaded::new(path, &draft));
+        Ok((path.to_owned(), draft))
     }
 
     fn save_settings(&self, settings: &Settings) -> Result<(), String> {
