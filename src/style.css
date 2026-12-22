@@ -1,0 +1,25 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  background: light-dark(white, var(--color-zinc-950));
+  color: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+}
+
+:focus-visible {
+  outline: 3px solid light-dark(var(--color-teal-700), var(--color-teal-300));
+  outline-offset: 2px;
+}
+
+button {
+  @apply rounded-md px-3 py-2 text-left text-sm font-medium disabled:opacity-50;
+}
+
+nav button {
+  @apply cursor-pointer hover:bg-zinc-200 dark:hover:bg-zinc-800;
+}
+
+nav button[aria-pressed='true'] {
+  @apply bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200;
+}
