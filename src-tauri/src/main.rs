@@ -3,10 +3,11 @@
 mod browse;
 mod create;
 mod save;
+mod watch;
 mod workspace;
 
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use workspace::{Workspace, Workspaces};
 
 type Session = Mutex<Workspaces>;
@@ -19,6 +20,34 @@ fn restore_workspace(state: State<'_, Session>) -> Result<Option<Workspace>, Str
 #[tauri::command]
 fn check_workspace(state: State<'_, Session>) -> Result<Option<Workspace>, String> {
     state.lock().map_err(|_| "Workspace unavailable")?.check()
+}
+
+#[tauri::command]
+fn watch_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, Session>,
+    handle: String,
+) -> Result<(), String> {
+    let key = handle.clone();
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .watch(&handle, move |failed| {
+            let _ = app.emit("workspace-change", (&key, failed));
+        })
+}
+
+#[tauri::command]
+async fn checklist_changed(
+    state: State<'_, Session>,
+    handle: String,
+    path: String,
+    revision: String,
+) -> Result<bool, String> {
+    state
+        .lock()
+        .map_err(|_| "Workspace unavailable")?
+        .changed(&handle, &path, &revision)
 }
 
 #[tauri::command]
@@ -134,6 +163,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             restore_workspace,
             check_workspace,
+            watch_workspace,
+            checklist_changed,
             choose_workspace,
             list_tree,
             open_checklist,

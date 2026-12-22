@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { canLeave, useDraft } from './drafts';
-import { useView, type Creation } from './workspace';
+import { useView, type Creation, type Operation } from './workspace';
 
 export function CreationControls() {
-  const { directory, workspace, toggle, createItem, busy, pending, error } = useView();
+  const { directory, workspace, toggle, createItem, busy, pending, error, failure } = useView();
   const [kind, setKind] = useState<Creation | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const nameInput = useDraft(!!name || !!message, setMessage);
-  const locked = !workspace || !!error || busy || pending.length > 0;
+  const locked = !workspace || !!error || !!failure || busy || pending.length > 0;
   function start(next: Creation | null) {
     if (next && !canLeave()) return;
     setKind(next);
@@ -53,15 +53,18 @@ type InputProps = {
   label: string;
   sectionName?: boolean;
   focus?: boolean;
+  operation: (value: string) => Operation;
   submit: (value: string) => void;
   cancel?: () => void;
 };
 
-export function AddInput({ label, sectionName, focus, submit, cancel }: InputProps) {
+export function AddInput({ label, sectionName, focus, operation, submit, cancel }: InputProps) {
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
-  const locked = useView(view => view.busy || !!view.failure);
-  const input = useDraft(!!value || !!error, setError);
+  const { busy, failure, saving } = useView();
+  const locked = busy || !!failure;
+  const dirty = !!value || !!error;
+  const input = useDraft(dirty, setError, operation(value.trim()));
   return (
     <form className="mt-3 text-sm" onSubmit={event => {
       event.preventDefault();
@@ -75,7 +78,7 @@ export function AddInput({ label, sectionName, focus, submit, cancel }: InputPro
       setError('');
     }}>
       <div className="flex flex-wrap gap-2">
-        <input ref={input} autoFocus={focus} className="flex-1" value={value} readOnly={locked} aria-label={label}
+        <input ref={input} autoFocus={focus} className="flex-1" value={value} readOnly={busy || (!!failure && (saving || !dirty))} aria-label={label}
           placeholder={sectionName ? 'Section name' : '+ Add task'}
           onChange={event => { setValue(event.target.value); setError(''); }}
           onPaste={event => {

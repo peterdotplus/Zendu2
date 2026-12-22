@@ -12,14 +12,14 @@ type Props = {
 };
 
 export function TaskRow({ task, done, shifting, commit }: Props) {
-  const { busy, pending, failure, enqueue, workspace, selected } = useView();
+  const { busy, pending, failure, saving, enqueue, workspace, selected } = useView();
   const [mode, setMode] = useState<'idle' | 'rename' | 'actions' | 'child' | 'confirm'>('idle');
   const [value, setValue] = useState('');
   const [message, setMessage] = useState('');
   const [count, setCount] = useState<number | null>();
   const trigger = useRef<HTMLButtonElement>(null);
   const editing = useRef(false);
-  const input = useDraft(mode === 'rename' && value !== task.label, setMessage);
+  const input = useDraft(mode === 'rename' && value !== task.label, setMessage, { kind: 'rename', id: task.id, label: value });
   const locked = busy || !!failure || pending.length > 0;
   const context = { handle: workspace?.handle, path: selected };
 
@@ -71,7 +71,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
           className="mt-2 size-4 shrink-0 cursor-pointer accent-teal-700" onChange={() => enqueue({ ...task, done })} />
         {mode === 'rename' ? (
           <input ref={input} autoFocus aria-label="Edit task" aria-invalid={!!message} className="flex-1" value={value}
-            onFocus={event => event.currentTarget.select()} readOnly={locked}
+            onFocus={event => event.currentTarget.select()} readOnly={busy || saving}
             onChange={event => { setValue(event.target.value); setMessage(''); }}
             onPaste={event => {
               if (/[\r\n]/.test(event.clipboardData.getData('text'))) {
@@ -81,7 +81,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
             }}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); accept(); }
-            }} onBlur={accept} />
+            }} onBlur={() => { if (document.hasFocus()) accept(); }} />
         ) : (
           <button type="button" className={`min-w-0 flex-1 p-0 py-1 text-base font-normal whitespace-pre-wrap hover:underline ${done ? 'text-zinc-500 line-through dark:text-zinc-400' : ''}`}
             disabled={locked} onClick={rename}>{task.label}</button>
@@ -101,7 +101,8 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
         </div>
       )}
       {mode === 'child' && <div className="ml-7">
-        <AddInput focus label={`Add subtask to ${task.label}`} cancel={cancel} submit={label => {
+        <AddInput focus label={`Add subtask to ${task.label}`} cancel={cancel}
+          operation={label => ({ kind: 'add_subtask', id: task.id, label })} submit={label => {
           setMode('idle');
           commit({ kind: 'add_subtask', id: task.id, label });
         }} />

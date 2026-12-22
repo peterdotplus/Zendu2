@@ -43,6 +43,7 @@ function Recovery() {
       <p role="alert">{failure.kind === 'conflict' ? 'This file changed outside the app. It may have been moved or deleted.'
         : failure.kind === 'stale' ? 'The task no longer matches this revision. Saving stopped.'
         : `Couldn’t save: ${failure.message}`}</p>
+      {failure.kind === 'conflict' && failure.message && <p>{failure.message}</p>}
       <p>Your changes are still shown here, but haven’t been saved.</p>
       {confirm ? (
         <div className="flex flex-wrap gap-2">
@@ -118,7 +119,8 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
         </div>
       </header>
       <Recovery />
-      {addingSection && <AddInput label="Section name" sectionName focus cancel={() => setAddingSection(false)} submit={title => {
+      {addingSection && <AddInput label="Section name" sectionName focus cancel={() => setAddingSection(false)}
+        operation={title => ({ kind: 'add_section', title })} submit={title => {
         setFocusSection(sections.length);
         setAddingSection(false);
         enqueue({ kind: 'add_section', title });
@@ -139,7 +141,8 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
             );
           })}
           <AddInput key="input" label={section.title ? `Add task to ${section.title}` : 'Add ungrouped task'}
-            focus={focusSection === index} submit={label => enqueue({ kind: 'add_task', section: index ? index - 1 : null, label })} />
+            focus={focusSection === index} operation={label => ({ kind: 'add_task', section: index ? index - 1 : null, label })}
+            submit={label => enqueue({ kind: 'add_task', section: index ? index - 1 : null, label })} />
         </section>
       ))}
     </article>

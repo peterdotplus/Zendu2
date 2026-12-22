@@ -39,6 +39,7 @@ pub struct Workspaces {
     config: PathBuf,
     active: Option<Workspace>,
     loaded: Option<Loaded>,
+    watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl Workspaces {
@@ -47,6 +48,7 @@ impl Workspaces {
             config,
             active: None,
             loaded: None,
+            watcher: None,
         }
     }
 
@@ -111,6 +113,7 @@ impl Workspaces {
                 .into_owned(),
             path,
         };
+        self.watcher = None;
         self.loaded = None;
         self.active = Some(workspace.clone());
         workspace
@@ -118,6 +121,7 @@ impl Workspaces {
 
     pub fn restore(&mut self) -> Result<Option<Workspace>, String> {
         let Some(settings) = self.settings(false)? else {
+            self.watcher = None;
             self.loaded = None;
             self.active = None;
             return Ok(None);
@@ -162,6 +166,30 @@ impl Workspaces {
             return Err("The workspace now points to a different folder. Choose it again.".into());
         }
         Ok(active)
+    }
+
+    pub fn watch(
+        &mut self,
+        handle: &str,
+        signal: impl Fn(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        let root = &self.require(handle)?.root;
+        self.watcher = Some(crate::watch::start(root, signal)?);
+        Ok(())
+    }
+
+    // Probe without replacing the snapshot: a draft can start while the read is in flight.
+    pub fn changed(&self, handle: &str, path: &str, revision: &str) -> Result<bool, String> {
+        let active = self.require(handle)?;
+        let loaded = self
+            .loaded
+            .as_ref()
+            .filter(|file| file.path == path && file.revision == revision)
+            .ok_or("The selected checklist changed.")?;
+        let file = crate::browse::resolve(&active.root, path)?;
+        fs::read(file)
+            .map(|bytes| bytes != loaded.source)
+            .map_err(|e| e.to_string())
     }
 
     pub fn list_tree(&self, handle: &str) -> Result<Vec<crate::browse::Entry>, String> {
@@ -277,6 +305,29 @@ impl Workspaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn change_probe_ignores_acknowledged_saves_and_preserves_the_loaded_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace");
+        fs::create_dir(&root).unwrap();
+        let mut session = Workspaces::new(dir.path().join("config"));
+        let handle = session.choose(Some(root.clone())).unwrap().unwrap().handle;
+        let path = session.create(&handle, "", "Test", false).unwrap();
+        let opened = session.open_checklist(&handle, &path).unwrap();
+        let edit = Operation::AddTask {
+            section: None,
+            label: "Mine".into(),
+        };
+        let (_, saved) = session
+            .save_edits(&handle, &path, &opened.revision, &[edit], false)
+            .unwrap();
+        assert!(!session.changed(&handle, &path, &saved.revision).unwrap());
+        fs::write(root.join(&path), "External").unwrap();
+        assert!(session.changed(&handle, &path, &saved.revision).unwrap());
+        assert_eq!(session.loaded.as_ref().unwrap().source, saved.source);
+        assert!(session.changed("expired", &path, &saved.revision).is_err());
+    }
 
     #[test]
     fn lists_metadata_and_remembers_only_successfully_opened_files() {

@@ -1,4 +1,5 @@
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -10,7 +11,7 @@ import './style.css';
 
 
 function App() {
-  const { workspace, busy, error, run, selected, checklist, fileError, tree } = useView();
+  const { workspace, busy, error, run, selected, checklist, fileError, tree, watchWarning } = useView();
   const [settings, setSettings] = useState(false);
   const desktop = isTauri();
   const navigationLocked = busy || !!useView.getState().failure;
@@ -39,6 +40,27 @@ function App() {
     };
   }, [desktop, run]);
 
+  useEffect(() => {
+    if (!desktop || !workspace) return;
+    const { handle } = workspace;
+    let stopped = false;
+    const current = () => !stopped && useView.getState().workspace?.handle === handle;
+    const listener = listen<[string, boolean]>('workspace-change', ({ payload: [key, failed] }) => {
+      if (!current() || key !== handle) return;
+      if (failed) useView.setState({ watchWarning: true });
+      void useView.getState().checkExternal();
+    });
+    void listener.then(async () => {
+      if (!current()) return;
+      await invoke('watch_workspace', { handle });
+      if (current()) await useView.getState().checkExternal();
+    }).catch(() => { if (current()) useView.setState({ watchWarning: true }); });
+    return () => {
+      stopped = true;
+      void listener.then(stop => stop(), () => {});
+    };
+  }, [desktop, workspace]);
+
   const choose = async () => {
     await run('choose_workspace');
     setSettings(false);
@@ -52,6 +74,7 @@ function App() {
         {workspace && !error && (
           <nav aria-label="Checklists" className="my-3 border-t border-zinc-200 pt-2 dark:border-zinc-700">
             <button className="mb-2 w-full text-teal-700 dark:text-teal-300" disabled={navigationLocked} onClick={() => run('refresh')}>Refresh</button>
+            {watchWarning && <p role="alert" className="px-3 pb-3 text-sm text-amber-800 dark:text-amber-300">Automatic updates may be unavailable. Use Refresh to check for changes.</p>}
             <FolderTree entries={tree} />
           </nav>
         )}

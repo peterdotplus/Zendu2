@@ -22,6 +22,52 @@ beforeEach(() => {
 });
 after(async () => { delete globalThis.window; await server.close(); });
 
+const tree = [{ path: 'Tasks.md', name: 'Tasks', children: null }];
+
+test('watcher ignores acknowledged content and reloads a clean external edit', async () => {
+  let changed = false;
+  const commands = [];
+  mockIPC(command => {
+    commands.push(command);
+    if (command === 'list_tree') return tree;
+    if (command === 'checklist_changed') return changed;
+    return doc('external');
+  });
+  useView.setState({ saved: true });
+  await view().checkExternal();
+  assert.deepEqual(commands, ['list_tree', 'checklist_changed']);
+  assert.equal(view().saved, true);
+  changed = true;
+  await view().checkExternal();
+  assert.equal(view().checklist.revision, 'external');
+  assert.equal(view().saved, false);
+});
+
+test('a delayed probe cannot replace a different selection', async () => {
+  const probe = Promise.withResolvers();
+  mockIPC(command => command === 'list_tree' ? tree : probe.promise);
+  const check = view().checkExternal();
+  await new Promise(resolve => setImmediate(resolve));
+  useView.setState({ selected: 'Other.md', checklist: doc('other') });
+  probe.resolve(true);
+  await check;
+  assert.equal(view().checklist.revision, 'other');
+});
+
+test('deletion preserves pending edits but clears a clean selection', async () => {
+  mockIPC(() => []);
+  const edit = add('keep this');
+  useView.setState({ pending: [edit], failure: { kind: 'io' } });
+  await view().checkExternal();
+  assert.equal(view().failure.kind, 'conflict');
+  assert.deepEqual(view().pending, [edit]);
+  assert.equal(view().selected, 'Tasks.md');
+  useView.setState({ pending: [], failure: null });
+  await view().checkExternal();
+  assert.equal(view().selected, null);
+  assert.equal(view().checklist, null);
+});
+
 test('ten additions drain in order before an immediate list switch', async () => {
   const calls = [];
   mockIPC(async (command, args) => {
