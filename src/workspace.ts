@@ -17,7 +17,8 @@ export type Checklist = {
 export type RowEdit =
   | { kind: 'rename' | 'add_subtask'; id: string; label: string }
   | { kind: 'delete_subtree'; id: string; descendants: number };
-export type Operation = Task | RowEdit | { kind: 'add_section'; title: string } | { kind: 'add_task'; section: number | null; label: string };
+export type SectionMove = { kind: 'move_section'; start: number; direction: 'up' | 'down' };
+export type Operation = Task | RowEdit | SectionMove | { kind: 'add_section'; title: string } | { kind: 'add_task'; section: number | null; label: string };
 export type Creation = 'folder' | 'checklist';
 type Action = 'restore_workspace' | 'choose_workspace' | 'check_workspace' | 'refresh' | 'open';
 type Failure = { kind: 'conflict' | 'stale' | 'io'; message?: string };
@@ -155,7 +156,7 @@ export const useView = create<View>((set, get) => ({
   },
   enqueue(edit) {
     const { busy, pending, failure, saving } = get();
-    if (busy || failure) return;
+    if (busy || failure || pending[0]?.kind === 'move_section' || (edit.kind === 'move_section' && (saving || pending.length))) return;
     set({ pending: [...pending, edit], saved: false });
     if (!saving) void get().save();
   },

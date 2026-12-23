@@ -16,6 +16,10 @@ Use **Add section** to append a heading. Enter a task in the first input for ung
 
 Click a task label or press F2 on its checkbox to rename it. Enter or leaving the field saves valid text; Escape cancels. Use the row’s **…** actions to add a subtask or confirm deletion of the task and all its descendants. When notes interrupt a subtree, deletion is disabled. Choose **Open in Notepad** to review the file externally, then use **Refresh**.
 
+## Move sections
+
+Use **… → Move up** or **Move down** beside a section heading to swap it with a neighboring section, including its tasks, subtasks and notes. A move never changes which tasks belong to a section, even when the section is empty. A direction is disabled when there is no neighboring group that way. A bare Markdown heading (`##`) marks the start of **Ungrouped** below a named section. Moving the ungrouped tasks back to the top removes that separator.
+
 ## Zen mode
 
 Choose **… → Zen mode** on an unfinished task to show just its label. Hover over the bottom button or press Tab to reveal **Mark as done**. It checks only that task and returns to the list. Press Escape or click **×** to leave without changing it.

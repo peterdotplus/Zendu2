@@ -1,5 +1,5 @@
 mod edit;
-pub use edit::{apply_edit, deletion_count, Edit, EditError};
+pub use edit::{apply_edit, deletion_count, Edit, EditError, SectionMove};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -148,7 +148,12 @@ pub fn parse(source: Vec<u8>, fallback_title: &str) -> Result<Document, ParseErr
             max_depth = 0;
             continue;
         }
-        if let Some(name) = line.strip_prefix("## ").filter(|s| !s.trim().is_empty()) {
+        // A bare level-two heading separates ungrouped rows following a named section.
+        let name = match line {
+            "##" => Some(""),
+            _ => line.strip_prefix("## ").filter(|s| !s.trim().is_empty()),
+        };
+        if let Some(name) = name {
             section.span.end = start;
             if section.title.is_some() || !section.rows.is_empty() {
                 sections.push(section);

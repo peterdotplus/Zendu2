@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { TaskRow } from './TaskRow';
 import { canLeave } from './drafts';
 import { AddInput } from './Creation';
-import { useView, type Checklist, type Entry } from './workspace';
+import { useView, type Checklist, type Entry, type SectionMove } from './workspace';
 
 export function FolderTree({ entries }: { entries: Entry[] }) {
   const { expanded, directory, selected, toggle, busy, failure, run } = useView();
@@ -66,22 +66,41 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
   const { pending, enqueue, saving, saved, failure, busy } = useView();
   const [addingSection, setAddingSection] = useState(false);
   const [focusSection, setFocusSection] = useState<number>();
+  const [menu, setMenu] = useState<number>();
+  const moving = pending[0]?.kind === 'move_section';
   const draft = new Map(pending.filter(edit => edit.kind === 'task').map(task => [task.id, !task.done]));
   const shifting = pending.some(edit => edit.kind !== 'task' && edit.kind !== 'add_section');
   const article = useRef<HTMLElement>(null);
-  const focusAfterSave = useRef<{ section: number; task: number } | null>(null);
+  const focusAfterSave = useRef<{ section: number; task?: number } | null>(null);
   useLayoutEffect(() => {
     const target = focusAfterSave.current;
     if (!target || saving || pending.length) return;
     focusAfterSave.current = null;
     const section = article.current?.querySelectorAll('section')[target.section];
+    if (target.task === undefined) {
+      section?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus();
+      return;
+    }
     const tasks = section?.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
     (tasks?.[target.task] ?? tasks?.[target.task - 1] ?? section?.querySelector<HTMLInputElement>('input:not([type=checkbox])'))?.focus();
   }, [saving, pending]);
   // Slot zero always exists so adding the first ungrouped task keeps the input mounted.
-  const sections = checklist.sections.map(({ title, rows }) => ({ title, rows: [...rows] }));
+  const sections: { title: string | null; rows: Checklist['sections'][number]['rows']; start?: number }[] =
+    checklist.sections.map(({ title, rows, span }) => ({ title, rows: [...rows], start: span.start }));
   if (sections[0]?.title !== null) sections.unshift({ title: null, rows: [] });
   pending.forEach((edit, index) => {
+    if (edit.kind === 'move_section') {
+      const at = sections.findIndex(s => s.start === edit.start);
+      if (edit.direction === 'up' && at === 1) {
+        const first = sections[0].rows.findIndex(row => row.kind === 'task');
+        sections.splice(2, 0, { title: '', rows: sections[0].rows.splice(first) });
+      } else if (edit.direction === 'down' && at === 1 && sections[2].title === '' && sections[2].rows.some(row => row.kind === 'task')) {
+        sections[0].rows.push(...sections.splice(2, 1)[0].rows);
+      } else {
+        const to = at + (edit.direction === 'up' ? -1 : 1);
+        sections.splice(to, 0, ...sections.splice(at, 1));
+      }
+    }
     if (edit.kind === 'add_section') sections.push({ title: edit.title, rows: [] });
     if (edit.kind === 'rename' || edit.kind === 'delete_subtree' || edit.kind === 'add_subtask') {
       for (const { rows } of sections) {
@@ -107,6 +126,15 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
       rows.splice(last + 1, 0, { kind: 'task', label: edit.label, depth: 0, done: false, id: `pending:new-${index}` });
     }
   });
+  function move(index: number, direction: SectionMove['direction']) {
+    const start = sections[index].start;
+    if (start === undefined || busy || saving || failure || pending.length || !canLeave()) return;
+    const crossingLoose = index === 1 && (direction === 'up' || (direction === 'down' && sections[2]?.title === '' && sections[2].rows.some(row => row.kind === 'task')));
+    focusAfterSave.current = { section: crossingLoose ? index : index + (direction === 'up' ? -1 : 1) };
+    setMenu(undefined);
+    enqueue({ kind: 'move_section', start, direction });
+  }
+  const hasBoundary = sections.some(section => section.title === '');
   const tasks = sections.flatMap(section => section.rows).filter(row => row.kind === 'task');
   const completed = tasks.filter(task => draft.get(task.id) ?? task.done).length;
   return (
@@ -115,7 +143,7 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
         <h1 className="text-3xl font-semibold">{checklist.title}</h1>
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span role="status">{completed} of {tasks.length} completed{saving ? ' · Saving…' : failure ? ' · Not saved' : saved ? ' · Saved locally' : ''}</span>
-          <button className="border" disabled={busy || !!failure} onClick={() => { if (canLeave()) setAddingSection(!addingSection); }}>Add section</button>
+          <button className="border" disabled={busy || !!failure || moving} onClick={() => { if (canLeave()) setAddingSection(!addingSection); }}>Add section</button>
         </div>
       </header>
       <Recovery />
@@ -127,8 +155,22 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
       }} />}
       {!tasks.length && sections.length === 1 && !sections[0].rows.length && <p>This checklist is empty.</p>}
       {sections.map((section, index) => (
-        <section key={index}>
-          {section.title && <h2 className="mb-1 text-lg font-semibold">{section.title}</h2>}
+        <section key={index} inert={moving} hidden={index === 0 && hasBoundary && !section.rows.length}>
+          {section.title === '' && <h2 className="mb-1 text-lg font-semibold">Ungrouped</h2>}
+          {section.title && <div onKeyDown={event => { if (event.key === 'Escape') setMenu(undefined); }}>
+            <div className="mb-1 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold">{section.title}</h2>
+              <button aria-label={`Section actions for ${section.title}`} aria-expanded={menu === index}
+                className="shrink-0 px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                disabled={busy || saving || !!failure || !!pending.length}
+                onClick={() => { if (canLeave()) setMenu(menu === index ? undefined : index); }}>•••</button>
+            </div>
+            {menu === index && <fieldset disabled={busy || saving || !!failure || !!pending.length} className="flex flex-wrap gap-2 rounded-md border border-zinc-300 p-2 dark:border-zinc-700">
+              <button disabled={index === 1 && !sections[0].rows.some(row => row.kind === 'task')}
+                onClick={() => move(index, 'up')}>Move up</button>
+              <button disabled={index === sections.length - 1} onClick={() => move(index, 'down')}>Move down</button>
+            </fieldset>}
+          </div>}
           {section.rows.map((row, position) => {
             if (row.kind === 'note') return <p key={row.id} className="my-3 border-l-2 border-teal-600 pl-3 text-sm whitespace-pre-wrap">{row.text}</p>;
             const done = draft.get(row.id) ?? row.done;
@@ -140,9 +182,9 @@ export function ChecklistView({ checklist }: { checklist: Checklist }) {
               }} />
             );
           })}
-          <AddInput key="input" label={section.title ? `Add task to ${section.title}` : 'Add ungrouped task'}
+          {!(index === 0 && hasBoundary && !section.rows.some(row => row.kind === 'task')) && <AddInput key="input" label={section.title ? `Add task to ${section.title}` : 'Add ungrouped task'}
             focus={focusSection === index} operation={label => ({ kind: 'add_task', section: index ? index - 1 : null, label })}
-            submit={label => enqueue({ kind: 'add_task', section: index ? index - 1 : null, label })} />
+            submit={label => enqueue({ kind: 'add_task', section: index ? index - 1 : null, label })} />}
         </section>
       ))}
     </article>

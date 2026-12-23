@@ -1,6 +1,13 @@
 use crate::{parse, Document, ParseError, Row, Section};
 use std::ops::Range;
 
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionMove {
+    Up,
+    Down,
+}
+
 #[derive(Debug)]
 pub enum Edit<'a> {
     Toggle {
@@ -12,6 +19,10 @@ pub enum Edit<'a> {
     },
     AddSection {
         title: &'a str,
+    },
+    MoveSection {
+        start: usize,
+        direction: SectionMove,
     },
     // None selects the ungrouped rows before the first level-two heading.
     AddTask {
@@ -171,6 +182,90 @@ fn delete_subtree(
     Ok(count)
 }
 
+fn move_section(
+    doc: &Document,
+    bytes: &mut Vec<u8>,
+    start: usize,
+    direction: SectionMove,
+) -> Result<usize, EditError> {
+    let index = doc
+        .sections
+        .iter()
+        .position(|s| s.heading.is_some() && s.span.start == start)
+        .ok_or(EditError::InvalidTarget)?;
+    let section = &doc.sections[index];
+    let previous = index.checked_sub(1).map(|i| &doc.sections[i]);
+    let first = previous.is_none_or(|s| s.heading.is_none());
+    let mut headings = doc.sections.iter().filter(|s| s.heading.is_some()).count();
+    let mut remove_boundary = false;
+    let (left, middle, right) = match direction {
+        SectionMove::Up if !first => (doc.sections[index - 1].span.start, start, section.span.end),
+        SectionMove::Down => {
+            let next = doc
+                .sections
+                .get(index + 1)
+                .ok_or(EditError::InvalidTarget)?;
+            remove_boundary = first
+                && next.title.as_deref() == Some("")
+                && next.rows.iter().any(|r| matches!(r, Row::Task { .. }));
+            (start, next.span.start, next.span.end)
+        }
+        SectionMove::Up => {
+            let task = previous
+                .and_then(|s| {
+                    s.rows.iter().find_map(|r| match r {
+                        Row::Task { line, .. } => Some(line.start),
+                        _ => None,
+                    })
+                })
+                .ok_or(EditError::InvalidTarget)?;
+            (task, start, section.span.end)
+        }
+    };
+    if doc
+        .heading
+        .as_ref()
+        .is_some_and(|h| (left..right).contains(&h.start))
+    {
+        return Err(EditError::Ambiguous);
+    }
+    // Leave the separator and final line ending in place, even at an unterminated EOF.
+    let content_end = |end: usize| {
+        let last = bytes[..end]
+            .iter()
+            .rposition(|b| !b.is_ascii_whitespace())
+            .unwrap();
+        last + bytes[last..end]
+            .iter()
+            .position(|b| matches!(b, b'\r' | b'\n'))
+            .unwrap_or(end - last)
+    };
+    let left_end = content_end(middle);
+    let right_end = content_end(right);
+    bytes[left..right_end].copy_from_slice(
+        &[
+            &doc.source[middle..right_end],
+            &doc.source[left_end..middle],
+            &doc.source[left..left_end],
+        ]
+        .concat(),
+    );
+    if first && matches!(direction, SectionMove::Up) {
+        // Otherwise the loose tasks would become children of the moved heading.
+        let loose_start = left + (right_end - middle) + (middle - left_end);
+        insert_line(bytes, loose_start, "##");
+        headings += 1;
+    } else if remove_boundary {
+        let newline = bytes[left..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .ok_or(EditError::Ambiguous)?;
+        bytes.drain(left..=left + newline);
+        headings -= 1;
+    }
+    Ok(headings)
+}
+
 fn task_count(doc: &Document) -> usize {
     doc.sections
         .iter()
@@ -192,7 +287,11 @@ pub fn apply_edit(
     }
     let mut bytes = source.to_vec();
     let mut expected = task_count(&doc);
+    let mut expected_headings = None;
     match edit {
+        Edit::MoveSection { start, direction } => {
+            expected_headings = Some(move_section(&doc, &mut bytes, start, direction)?)
+        }
         Edit::AddSection { title } => {
             validate(title)?;
             insert_line(&mut bytes, source.len(), &format!("## {title}"));
@@ -257,6 +356,14 @@ pub fn apply_edit(
     let updated = parse(bytes, fallback_title).map_err(EditError::Parse)?;
     // Inserting into an unclosed block or adopting an orphan would change other rows.
     if task_count(&updated) != expected
+        || expected_headings.is_some_and(|count| {
+            updated
+                .sections
+                .iter()
+                .filter(|s| s.heading.is_some())
+                .count()
+                != count
+        })
         || (matches!(edit, Edit::AddSection { .. })
             && updated.sections.len() != doc.sections.len() + 1)
     {

@@ -1,4 +1,113 @@
-use zendu2::{apply_edit, parse, Document, Edit, EditError, Row};
+use zendu2::{apply_edit, parse, Document, Edit, EditError, Row, SectionMove};
+
+fn move_section(doc: &Document, index: usize, direction: SectionMove) -> Document {
+    apply(
+        doc,
+        Edit::MoveSection {
+            start: doc.sections[index].span.start,
+            direction,
+        },
+    )
+}
+
+#[test]
+fn last_section_cannot_move_down_even_with_a_task() {
+    for prefix in ["", "- [ ] Loose\n", "## Earlier\n"] {
+        let doc = open(&format!("{prefix}## Today\n- [ ] Only today\n"));
+        let edit = Edit::MoveSection {
+            start: prefix.len(),
+            direction: SectionMove::Down,
+        };
+        assert_eq!(
+            apply_edit(&doc.source, "Inbox", &doc.revision, edit).unwrap_err(),
+            EditError::InvalidTarget
+        );
+    }
+}
+
+#[test]
+fn empty_section_stays_empty_when_moved_above_loose_tasks() {
+    let prefix = "\u{feff}# Work\r\n\r\nIntro\r\n";
+    let tasks = (1..=10)
+        .map(|i| format!("- [ ] Task {i}  \r\n"))
+        .collect::<String>();
+    let doc = open(&format!("{prefix}{tasks}## Today"));
+    let moved = move_section(&doc, 1, SectionMove::Up);
+    assert!(moved.sections[1].rows.is_empty());
+    assert_eq!(
+        moved.source,
+        format!(
+            "{prefix}## Today\r\n##\r\n{}",
+            tasks.trim_end_matches("\r\n")
+        )
+        .as_bytes()
+    );
+    assert_eq!(
+        move_section(&moved, 1, SectionMove::Down).source,
+        doc.source
+    );
+}
+
+#[test]
+fn populated_section_moves_above_loose_tasks_without_adopting_them() {
+    for (eol, suffix) in [("\n", "\n"), ("\r\n", "")] {
+        let prefix = format!("\u{feff}# Work{eol}Intro{eol}");
+        let loose = format!("- [ ] Loose{eol}  - [X] Child  ");
+        let today = format!("## Today{eol}- [ ] Only today{eol}<!-- keep -->");
+        let doc = open(&format!("{prefix}{loose}{eol}{today}{suffix}"));
+        let moved = move_section(&doc, 1, SectionMove::Up);
+        assert_eq!(
+            moved.source,
+            format!("{prefix}{today}{eol}##{eol}{loose}{suffix}").as_bytes()
+        );
+        assert_eq!(moved.sections[1].rows.len(), 1);
+        assert_eq!(moved.sections[2].rows.len(), 2);
+        assert_eq!(
+            move_section(&moved, 1, SectionMove::Down).source,
+            doc.source
+        );
+    }
+}
+
+#[test]
+fn swap_duplicate_sections_with_subtasks_notes_and_fenced_text() {
+    let prefix = "# Work\n- [ ] Loose\n";
+    let a = "## Today\n- [X] Café\n  - [ ] Child\n<!-- hidden -->";
+    let b = "## Today\nNote\n```\n## Example\n```";
+    for suffix in ["", "\n"] {
+        let doc = open(&format!("{prefix}{a}\n\n{b}{suffix}"));
+        let moved = move_section(&doc, 2, SectionMove::Up);
+        assert_eq!(
+            moved.source,
+            format!("{prefix}{b}\n\n{a}{suffix}").as_bytes()
+        );
+        assert_eq!(
+            move_section(&moved, 1, SectionMove::Down).source,
+            doc.source
+        );
+    }
+}
+
+#[test]
+fn invalid_or_unsafe_section_moves_are_rejected() {
+    let doc = open("## One\n## Two\n```\n");
+    for (start, direction, expected) in [
+        (0, SectionMove::Up, EditError::InvalidTarget),
+        (1, SectionMove::Down, EditError::InvalidTarget),
+        (0, SectionMove::Down, EditError::Ambiguous),
+    ] {
+        assert_eq!(
+            apply_edit(
+                &doc.source,
+                "Inbox",
+                &doc.revision,
+                Edit::MoveSection { start, direction }
+            )
+            .unwrap_err(),
+            expected
+        );
+    }
+}
 
 fn open(text: &str) -> Document {
     parse(text.as_bytes().to_vec(), "Inbox").unwrap()

@@ -55,6 +55,10 @@ pub enum Operation {
     AddSection {
         title: String,
     },
+    MoveSection {
+        start: usize,
+        direction: zendu2::SectionMove,
+    },
     AddTask {
         section: Option<usize>,
         label: String,
@@ -90,8 +94,18 @@ impl Loaded {
             let target;
             let edit = match operation {
                 Operation::AddSection { title } => Edit::AddSection { title },
+                Operation::MoveSection { start, direction } => {
+                    // A move changes both row offsets and section indices.
+                    if operations.len() != 1 {
+                        return Err(Failure::Stale);
+                    }
+                    Edit::MoveSection {
+                        start: *start,
+                        direction: *direction,
+                    }
+                }
                 Operation::AddTask { section, label } => {
-                    // Named sections are append-only. Their byte offsets shift when earlier tasks are added.
+                    // Earlier task insertions may have shifted the heading's byte offset.
                     let section_start = section
                         .map(|index| {
                             doc.sections
