@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { AddInput } from './Creation';
 import { canLeave, useDraft } from './drafts';
 import { useView, type RowEdit, type Task } from './workspace';
@@ -11,9 +11,29 @@ type Props = {
   commit: (edit: RowEdit) => void;
 };
 
+function ZenView({ label, exit, complete }: { label: string; exit: () => void; complete: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const view = dialog.current!;
+    view.showModal();
+    view.focus();
+    return () => view.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} aria-label="Zen mode" className="zen" onCancel={exit}>
+      <button className="justify-self-end text-2xl" aria-label="Exit Zen mode" title="Exit Zen mode (Esc)" onClick={exit}>×</button>
+      <div className="flex min-h-0 overflow-y-auto px-[7vw]">
+        <h1 className="m-auto text-center font-mono text-[clamp(2rem,7vmin,6rem)] leading-tight font-semibold tracking-tight whitespace-pre-wrap wrap-anywhere">{label}</h1>
+      </div>
+      <button className="justify-self-center rounded-full border px-6 py-3" onClick={complete}>Mark as done</button>
+    </dialog>
+  );
+}
+
 export function TaskRow({ task, done, shifting, commit }: Props) {
   const { busy, pending, failure, saving, enqueue, workspace, selected } = useView();
-  const [mode, setMode] = useState<'idle' | 'rename' | 'actions' | 'child' | 'confirm'>('idle');
+  const [mode, setMode] = useState<'idle' | 'rename' | 'actions' | 'zen' | 'child' | 'confirm'>('idle');
   const [value, setValue] = useState('');
   const [message, setMessage] = useState('');
   const [count, setCount] = useState<number | null>();
@@ -64,7 +84,7 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
     <div style={{ paddingLeft: `min(${task.depth * 1.5}rem, 50%)` }}
       onKeyDown={event => {
         if (event.key === 'F2' && mode === 'idle') { event.preventDefault(); rename(); }
-        if (event.key === 'Escape' && mode !== 'idle') cancel();
+        if (event.key === 'Escape' && mode !== 'idle' && mode !== 'zen') cancel();
       }}>
       <div className="flex items-start gap-3 py-1">
         <input type="checkbox" aria-label={task.label} checked={done} disabled={busy || !!failure || shifting}
@@ -92,6 +112,10 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
       {message && <p role="alert" className="ml-7 text-sm text-red-700 dark:text-red-300">{message}</p>}
       {mode === 'actions' && (
         <div className="ml-7 flex flex-wrap items-center gap-2 rounded-md border border-zinc-300 p-2 dark:border-zinc-700">
+          {!done && <button disabled={locked} onClick={() => {
+                      trigger.current?.focus();
+                      setMode('zen');
+                    }}>Zen mode</button>}
           <button disabled={locked} onClick={() => setMode('child')}>Add subtask</button>
           <button disabled={locked || count == null} className="text-red-700 dark:text-red-300" onClick={() => setMode('confirm')}>Delete task</button>
           {count === null && <>
@@ -100,6 +124,10 @@ export function TaskRow({ task, done, shifting, commit }: Props) {
           </>}
         </div>
       )}
+      {mode === 'zen' && <ZenView label={task.label} exit={cancel} complete={() => {
+        cancel();
+        if (!locked && !done) enqueue(task);
+      }} />}
       {mode === 'child' && <div className="ml-7">
         <AddInput focus label={`Add subtask to ${task.label}`} cancel={cancel}
           operation={label => ({ kind: 'add_subtask', id: task.id, label })} submit={label => {

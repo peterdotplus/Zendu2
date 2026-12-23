@@ -16,6 +16,10 @@ Use **Add section** to append a heading. Enter a task in the first input for ung
 
 Click a task label or press F2 on its checkbox to rename it. Enter or leaving the field saves valid text; Escape cancels. Use the row’s **…** actions to add a subtask or confirm deletion of the task and all its descendants. When notes interrupt a subtree, deletion is disabled. Choose **Open in Notepad** to review the file externally, then use **Refresh**.
 
+## Zen mode
+
+Choose **… → Zen mode** on an unfinished task to show just its label. Hover over the bottom button or press Tab to reveal **Mark as done**. It checks only that task and returns to the list. Press Escape or click **×** to leave without changing it.
+
 ## Back up and restore with Git
 
 Git is optional and managed outside Zendu2. **Saved locally** means the file is on disk, not that it has been backed up.

@@ -28,6 +28,20 @@ nav button:enabled:hover {
   @apply bg-zinc-200 dark:bg-zinc-800;
 }
 
+dialog.zen[open] {
+  @apply fixed inset-0 grid h-dvh max-h-none w-full max-w-none grid-rows-[auto_1fr_auto] bg-[#8BC34A] p-5 text-white outline-none;
+}
+
+.zen button {
+  opacity: 0.18;
+  transition: opacity 180ms ease;
+}
+
+.zen button:is(:hover, :focus-visible) {
+  opacity: 1;
+  outline-color: white;
+}
+
 button.primary {
   @apply bg-teal-700 text-white enabled:hover:bg-teal-800 dark:bg-teal-400 dark:text-zinc-950 dark:enabled:hover:bg-teal-300;
 }
